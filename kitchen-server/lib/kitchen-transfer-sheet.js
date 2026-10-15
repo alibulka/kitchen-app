@@ -21,6 +21,12 @@ function buildCells(r, rowNum) {
 async function appendToKitchenTransfer(items, date) {
   const rawRows = [];
   for (const it of items) {
+    if ((it.to_kitchen || 0) > 0 || (it.to_kitchen_excess || 0) > 0) {
+      // Не подменяем отсутствующее название ID и проверяем всю пачку до записи.
+      if (typeof it.name !== 'string' || !it.name.trim() || /^\d+$/.test(it.name.trim())) {
+        throw new Error(`Не найдено название позиции ДХ ${it.item_id}; передача не записана`);
+      }
+    }
     if ((it.to_kitchen || 0) > 0)
       rawRows.push({ id: it.item_id, name: it.name || '', date: isoToDDMMYYYY(it.label_date), qty: it.to_kitchen, isExcess: 0 });
     if ((it.to_kitchen_excess || 0) > 0)

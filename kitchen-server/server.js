@@ -103,23 +103,16 @@ function scheduleNoonTransferSync() {
       if (appendToKitchenTransfer && process.env.GOOGLE_CREDENTIALS_JSON) {
         // Берём актуальные данные из БД
         const { rows: storageRows } = await pool.query(
-          'SELECT item_id, to_kitchen, label_date, to_kitchen_excess, label_date_excess FROM shift_dh_storage WHERE shift_date=$1',
+          `SELECT d.item_id, i.name, d.to_kitchen, d.label_date, d.to_kitchen_excess, d.label_date_excess
+           FROM shift_dh_storage d LEFT JOIN items i ON i.item_id=d.item_id
+           WHERE d.shift_date=$1`,
           [date]
         );
         if (storageRows.length > 0) {
           // Получаем названия позиций
-          const { rows: shiftRow } = await pool.query('SELECT techcard_id, extra_json FROM shifts WHERE date=$1', [date]);
+          const { rows: shiftRow } = await pool.query('SELECT extra_json FROM shifts WHERE date=$1', [date]);
           const nameMap = {};
           if (shiftRow.length > 0) {
-            const { rows: tcRows } = await pool.query('SELECT items_json FROM techcards WHERE id=$1', [shiftRow[0].techcard_id]);
-            if (tcRows.length > 0) {
-              try {
-                const items = JSON.parse(tcRows[0].items_json || '{}');
-                Object.entries(items).forEach(([id, packs]) => {
-                  if (packs && packs[0] && packs[0].name) nameMap[String(id)] = packs[0].name;
-                });
-              } catch {}
-            }
             // Добавляем ручные позиции
             try {
               const extra = JSON.parse(shiftRow[0].extra_json || '{}');
@@ -131,7 +124,7 @@ function scheduleNoonTransferSync() {
           }
           const items = storageRows.map(r => ({
             item_id: r.item_id,
-            name: nameMap[String(r.item_id)] || String(r.item_id),
+            name: nameMap[String(r.item_id)] || r.name,
             to_kitchen: r.to_kitchen,
             label_date: r.label_date,
             to_kitchen_excess: r.to_kitchen_excess,

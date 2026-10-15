@@ -53,6 +53,38 @@ test('after Moscow noon, the next run is tomorrow at 09:00 UTC', () => {
   assert.equal(timers[0].delay, 23 * 60 * 60 * 1000 + 59 * 60 * 1000);
 });
 
+test('noon export resolves EE and UD names from items, and preserves manual names', async () => {
+  const timers = [];
+  let exported;
+  const context = {
+    process: { env: { DH_NOON_TRANSFER_SYNC_ENABLED: 'true', GOOGLE_CREDENTIALS_JSON: 'test-only' } },
+    console: { log() {}, error(message, error) { throw new Error(error); } },
+    setTimeout: callback => timers.push(callback),
+    pool: { query: async sql => {
+      if (sql.includes('FROM shift_dh_storage')) {
+        assert.match(sql, /LEFT JOIN items i ON i.item_id=d.item_id/);
+        return { rows: [
+          { item_id: 8979, name: 'ДХ Курица', to_kitchen: 432 },
+          { item_id: 11989, name: 'ДХ УД Индейка', to_kitchen: 40, to_kitchen_excess: 4 },
+          { item_id: 9004, name: null, to_kitchen: 1 },
+        ] };
+      }
+      assert.match(sql, /SELECT extra_json FROM shifts/);
+      return { rows: [{ extra_json: JSON.stringify({ manualDhItems: [{ id: 9004, name: 'ДХ ручная' }] }) }] };
+    } },
+    appendToKitchenTransfer: async items => {
+      exported = items;
+      return { appended: 4, updated: 0 };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(scheduler, context);
+  context.scheduleNoonTransferSync();
+  await timers[0]();
+  assert.deepEqual(Array.from(exported, item => item.name), ['ДХ Курица', 'ДХ УД Индейка', 'ДХ ручная']);
+  assert.equal(exported[1].to_kitchen_excess, 4);
+});
+
 for (const flag of [undefined, 'false', '', '1', 'TRUE']) {
   test(`noon transfer is paused with flag ${JSON.stringify(flag)}: no timer, database read or Google write`, () => {
     const { schedule, timers, calls } = loadScheduler(flag);
