@@ -81,20 +81,22 @@ let appendToKitchenTransfer;
 try { ({ appendToKitchenTransfer } = require('./lib/kitchen-transfer-sheet')); } catch {}
 
 function scheduleNoonTransferSync() {
-  // Temporarily paused by request. Only an explicit opt-in may schedule this export.
+  // Включается отдельно для продовой среды.
   if (process.env.DH_NOON_TRANSFER_SYNC_ENABLED !== 'true') {
     console.log('[noon-transfer] Автоматическая запись в 12:00 отключена');
     return;
   }
   const now = new Date();
-  const next = new Date(now);
-  next.setHours(12, 0, 0, 0);
-  if (next <= now) next.setDate(next.getDate() + 1);
+  // Москва UTC+3: полдень МСК всегда соответствует 09:00 UTC.
+  // Не зависим от TZ сервера, в том числе при определении дня работ.
+  const moscowToday = new Date(now.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const next = new Date(`${moscowToday}T09:00:00.000Z`);
+  if (next <= now) next.setUTCDate(next.getUTCDate() + 1);
   const delay = next - now;
   setTimeout(async () => {
     // Записываем данные за вчера
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterday = new Date(next);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
     const date = yesterday.toISOString().slice(0, 10);
     console.log(`[noon-transfer] Запуск записи передачи за ${date}`);
     try {
@@ -146,7 +148,7 @@ function scheduleNoonTransferSync() {
     }
     scheduleNoonTransferSync();
   }, delay);
-  console.log(`[noon-transfer] Следующий запуск в 12:00 (через ${Math.round(delay / 60000)} мин)`);
+  console.log(`[noon-transfer] Следующий запуск в 12:00 МСК (${next.toISOString()}, через ${Math.round(delay / 60000)} мин)`);
 }
 
 // Ночная синхронизация фактов в Google Sheets в 23:50

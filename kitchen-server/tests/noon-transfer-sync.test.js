@@ -10,17 +10,21 @@ const end = source.indexOf('\n// Ночная синхронизация', start
 assert.ok(start >= 0 && end > start);
 const scheduler = source.slice(start, end);
 
-function loadScheduler(flag) {
+function loadScheduler(flag, now) {
   const timers = [];
   const calls = { database: 0, google: 0 };
   const env = { GOOGLE_CREDENTIALS_JSON: 'test-only' };
   if (flag !== undefined) env.DH_NOON_TRANSFER_SYNC_ENABLED = flag;
   const context = {
+    Date: now ? class extends Date {
+      constructor(...args) { super(...(args.length ? args : [now])); }
+    } : Date,
     process: { env },
     console: { log() {}, error() {} },
     setTimeout: (callback, delay) => timers.push({ callback, delay }),
-    pool: { query: async () => {
+    pool: { query: async (sql, params) => {
       calls.database++;
+      calls.lastDate = params[0];
       return { rows: [] };
     } },
     appendToKitchenTransfer: async () => {
@@ -32,6 +36,22 @@ function loadScheduler(flag) {
   vm.runInContext(scheduler, context);
   return { schedule: context.scheduleNoonTransferSync, timers, calls };
 }
+
+for (const now of ['2026-10-15T08:49:00Z', '2026-10-14T22:00:00Z']) {
+  test(`12:00 Moscow exports October 14 using the saved work date (${now})`, async () => {
+    const { schedule, timers, calls } = loadScheduler('true', now);
+    schedule();
+    assert.equal(timers[0].delay, Date.parse('2026-10-15T09:00:00Z') - Date.parse(now));
+    await timers[0].callback();
+    assert.equal(calls.lastDate, '2026-10-14');
+  });
+}
+
+test('after Moscow noon, the next run is tomorrow at 09:00 UTC', () => {
+  const { schedule, timers } = loadScheduler('true', '2026-10-15T09:01:00Z');
+  schedule();
+  assert.equal(timers[0].delay, 23 * 60 * 60 * 1000 + 59 * 60 * 1000);
+});
 
 for (const flag of [undefined, 'false', '', '1', 'TRUE']) {
   test(`noon transfer is paused with flag ${JSON.stringify(flag)}: no timer, database read or Google write`, () => {
