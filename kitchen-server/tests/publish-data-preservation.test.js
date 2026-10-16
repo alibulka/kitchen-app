@@ -72,9 +72,16 @@ test('full startup preserves existing shifts, facts, tasks, standards, acts and 
         VALUES(5000,'Existing task','2026-10-15','Existing text','cancelled');
       UPDATE ready_food_products SET name='Existing edited name' WHERE id=1005000;
       UPDATE ready_food_wrappers SET process_description='Existing edited process' WHERE wrapper_id=81;
-      DELETE FROM data_migrations WHERE name IN ('ready_food_catalog_and_standards_v2','ready_food_seed_v1');
+      DELETE FROM data_migrations WHERE name IN ('ready_food_catalog_and_standards_v2','ready_food_standards_by_item_v3','ready_food_seed_v1');
       SELECT setval('quality_standards_id_seq',1000,true);
     `);
+    // Reproduce the old published import: fixed IDs skip 77 occupied slots.
+    const { seedStatements } = require('../lib/ready-food-seed');
+    const snapshot = fs.readFileSync(path.join(__dirname, '..', 'replit-seed.sql'), 'utf8');
+    for (const sql of seedStatements(snapshot).filter(s => s.startsWith('INSERT INTO quality_standards('))) {
+      await client.query(sql);
+    }
+    await client.query("INSERT INTO data_migrations(name) VALUES('ready_food_catalog_and_standards_v2')");
     const tables = [
       'employees', 'techcards', 'shifts', 'shift_facts_n', 'shift_item_status',
       'quality_tasks', 'quality_photos', 'quality_standard_photos', 'quality_task_results',
@@ -89,11 +96,14 @@ test('full startup preserves existing shifts, facts, tasks, standards, acts and 
     const before = new Map();
     for (const table of tables) before.set(table, await fingerprint(table));
     const standardsBefore = await fingerprint('quality_standards', 'WHERE id<=361');
+    const importedBefore = await fingerprint('quality_standards', 'WHERE id>361');
     await init(adapter);
     for (const table of tables) assert.deepEqual(await fingerprint(table), before.get(table), `${table} must remain unchanged`);
     assert.deepEqual(await fingerprint('quality_standards', 'WHERE id<=361'), standardsBefore);
-    assert.equal((await client.query('SELECT COUNT(*)::int AS n FROM quality_standards WHERE id>361')).rows[0].n, 297);
-    assert.equal((await client.query('SELECT last_value::int AS id FROM quality_standards_id_seq')).rows[0].id, 1000);
+    assert.deepEqual(await fingerprint('quality_standards', 'WHERE id>361 AND id<=658'), importedBefore);
+    assert.equal((await client.query('SELECT COUNT(*)::int AS n FROM quality_standards WHERE id>361')).rows[0].n, 374);
+    assert.equal((await client.query("SELECT COUNT(*)::int AS n FROM quality_standards WHERE company='блюдо'")).rows[0].n, 108);
+    assert.equal((await client.query('SELECT last_value::int AS id FROM quality_standards_id_seq')).rows[0].id, 1077);
     // Another restart must not alter existing rows or re-import the snapshot.
     const allStandards = await fingerprint('quality_standards');
     await init(adapter);

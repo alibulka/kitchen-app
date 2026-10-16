@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const MIGRATION = 'ready_food_catalog_and_standards_v2';
+const MIGRATION = 'ready_food_standards_by_item_v3';
 
 // Split the checked-in snapshot without splitting semicolons or newlines inside
 // quoted descriptions. Only data INSERTs are allowed to run at application start;
@@ -48,22 +48,38 @@ async function seedReadyFood(pool, { postgres = Boolean(process.env.DATABASE_URL
     const { rows } = await client.query('SELECT 1 FROM data_migrations WHERE name=$1', [MIGRATION]);
     if (rows.length) return { skipped: true };
     const statements = seedStatements(source ?? fs.readFileSync(path.join(__dirname, '..', 'replit-seed.sql'), 'utf8'));
-    // Keep fixed snapshot IDs. A conflict must NOT replace an existing standard
-    // or create another standard with a freshly allocated ID.
+    // Internal IDs from another database are not portable. Serialize identity
+    // checks and writes, retaining every existing standard and its references.
     if (postgres) await client.query('LOCK TABLE quality_standards IN SHARE ROW EXCLUSIVE MODE');
-    const counts = { products: 0, wrappers: 0, standards: 0 };
-    for (const sql of statements) {
-      const result = await client.query(sql);
-      const key = sql.startsWith('INSERT INTO ready_food_products(') ? 'products'
-        : sql.startsWith('INSERT INTO ready_food_wrappers(') ? 'wrappers' : 'standards';
-      counts[key] += result.rowCount || 0;
-    }
+    // Align BEFORE allocating new IDs, without moving a sequence backwards.
     if (postgres) {
       await client.query(`
         SELECT setval(pg_get_serial_sequence('quality_standards', 'id'),
           GREATEST((SELECT COALESCE(MAX(id), 1) FROM quality_standards),
                    (SELECT last_value FROM quality_standards_id_seq)), true)
       `);
+    }
+    const counts = { products: 0, wrappers: 0, standards: 0 };
+    for (const sql of statements) {
+      let result;
+      const key = sql.startsWith('INSERT INTO ready_food_products(') ? 'products'
+        : sql.startsWith('INSERT INTO ready_food_wrappers(') ? 'wrappers' : 'standards';
+      if (key === 'standards') {
+        const standard = sql.match(/^INSERT INTO quality_standards\(id,([^)]+)\) VALUES\(\d+,([\s\S]*)\) ON CONFLICT DO NOTHING$/);
+        const identity = standard?.[2].match(/^(\d+),'(?:[^']|'')*','(блюдо|ГЕ)',/);
+        if (!standard || !identity) throw new Error('Некорректная запись эталона в справочнике');
+        result = await client.query(
+          `INSERT INTO quality_standards(${standard[1]})
+           SELECT ${standard[2]}
+           WHERE NOT EXISTS (
+             SELECT 1 FROM quality_standards WHERE item_id=$1 AND company=$2
+           )`,
+          [Number(identity[1]), identity[2]]
+        );
+      } else {
+        result = await client.query(sql);
+      }
+      counts[key] += result.rowCount || 0;
     }
     await client.query('INSERT INTO data_migrations(name) VALUES($1)', [MIGRATION]);
     console.log('[ready-food-seed] Справочник загружен:', JSON.stringify(counts));

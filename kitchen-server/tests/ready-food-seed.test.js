@@ -37,6 +37,8 @@ test('data import preserves occupied IDs and custom descriptions, fills missing 
         appearance TEXT, color TEXT, taste_smell TEXT, consistency TEXT, always_check INTEGER
       ) ON COMMIT DROP;
       INSERT INTO quality_standards(id,item_id,name,company) VALUES(284,123,'Существующий эталон','EE');
+      INSERT INTO quality_standards(id,item_id,name,company) VALUES(900,1299209,'Своё описание боула','блюдо');
+      INSERT INTO data_migrations(name) VALUES('ready_food_catalog_and_standards_v2');
       INSERT INTO ready_food_wrappers VALUES(81,'Существующее название',1298406,NULL);
     `);
     const source = fs.readFileSync(path.join(__dirname, '..', 'replit-seed.sql'), 'utf8');
@@ -49,23 +51,27 @@ test('data import preserves occupied IDs and custom descriptions, fills missing 
     assert.equal(result.standards, 373);
     assert.deepEqual((await client.query('SELECT id,item_id,name,company FROM quality_standards WHERE id=284')).rows,
       [{ id: 284, item_id: 123, name: 'Существующий эталон', company: 'EE' }]);
-    assert.equal((await client.query("SELECT COUNT(*)::int AS n FROM quality_standards WHERE company='блюдо' AND item_id=1293534")).rows[0].n, 0);
+    assert.equal((await client.query("SELECT COUNT(*)::int AS n FROM quality_standards WHERE company='блюдо' AND item_id=1293534")).rows[0].n, 1);
+    assert.deepEqual((await client.query("SELECT id,name FROM quality_standards WHERE company='блюдо' AND item_id=1299209")).rows,
+      [{ id: 900, name: 'Своё описание боула' }]);
+    assert.deepEqual((await client.query("SELECT company,COUNT(*)::int AS n FROM quality_standards WHERE company IN ('блюдо','ГЕ') GROUP BY company ORDER BY company")).rows,
+      [{ company: 'ГЕ', n: 266 }, { company: 'блюдо', n: 108 }]);
     const wrapper = (await client.query('SELECT * FROM ready_food_wrappers WHERE wrapper_id=81 AND product_id=1298406')).rows[0];
     assert.equal(wrapper.wrapper_name, 'Существующее название');
     assert.equal(wrapper.process_description, 'Фасовка');
-    assert.equal((await client.query("SELECT nextval('quality_standards_id_seq')::int AS id")).rows[0].id, 659);
+    assert.equal((await client.query("SELECT nextval('quality_standards_id_seq')::int AS id")).rows[0].id, 1274);
     await client.query("UPDATE ready_food_wrappers SET process_description='Правка пользователя' WHERE wrapper_id=81");
     assert.deepEqual(await seedReadyFood(wrapped, { postgres: true, source }), { skipped: true });
-    await client.query("SELECT setval('quality_standards_id_seq',1000,true)");
+    await client.query("SELECT setval('quality_standards_id_seq',2000,true)");
     await client.query('DELETE FROM data_migrations');
     await seedReadyFood(wrapped, { postgres: true, source });
-    assert.equal((await client.query("SELECT nextval('quality_standards_id_seq')::int AS id")).rows[0].id, 1001);
+    assert.equal((await client.query("SELECT nextval('quality_standards_id_seq')::int AS id")).rows[0].id, 2001);
     assert.equal((await client.query('SELECT process_description FROM ready_food_wrappers WHERE wrapper_id=81 LIMIT 1')).rows[0].process_description, 'Правка пользователя');
-    assert.equal((await client.query('SELECT COUNT(*)::int AS n FROM quality_standards')).rows[0].n, 374);
+    assert.equal((await client.query('SELECT COUNT(*)::int AS n FROM quality_standards')).rows[0].n, 375);
     await client.query('DELETE FROM data_migrations');
     const broken = "INSERT INTO ready_food_products(id,name) VALUES(999,'rollback') ON CONFLICT DO NOTHING;\n" +
       "INSERT INTO quality_standards(missing_column) VALUES(1);";
-    await assert.rejects(seedReadyFood(wrapped, { postgres: true, source: broken }), /missing_column/);
+    await assert.rejects(seedReadyFood(wrapped, { postgres: true, source: broken }), /Некорректная запись/);
     assert.equal((await client.query('SELECT COUNT(*)::int AS n FROM ready_food_products WHERE id=999')).rows[0].n, 0);
     assert.equal((await client.query('SELECT COUNT(*)::int AS n FROM data_migrations')).rows[0].n, 0);
   });
