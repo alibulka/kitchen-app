@@ -1,0 +1,16 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "voW_uN4ukQvbbWN6eXZRx"
+uri = "file://.agents/outputs/dish-id-comparison.csv"
+type = "table"
+title = "Сверка ID всех 108 блюд"
+description = "Сравнение вашего списка с файлом импорта и продом: ID блюда, внутренний ID эталона, наличие эталона и конфликтующая запись."
+logical_id = "86f6c2dd-4575-49b5-8399-59e40ee703b5"
+content_hash = "sha256:88d77a7ae9f2ad61444bdc911a672ff3d72d9c1a73ffad545d4df487c6c3f4ee"
+size = 17722
+mtime_ms = 1792151660453
+storage_uri = "gcs://replit-rams-assets-riker/rams/assets/repl:ceec1315-8945-44ea-b405-4653681e5cda/86f6c2dd-4575-49b5-8399-59e40ee703b5/0c00bc5e-7459-4c57-8198-c871e10c319d"
+storage_version_token = "1792151692586253"
+content_type = "text/csv"
