@@ -37,21 +37,47 @@ function loadScheduler(flag, now) {
   return { schedule: context.scheduleNoonTransferSync, timers, calls };
 }
 
-for (const now of ['2026-10-15T08:49:00Z', '2026-10-14T22:00:00Z']) {
-  test(`12:00 Moscow exports October 14 using the saved work date (${now})`, async () => {
+for (const now of ['2026-10-17T08:49:00Z', '2026-10-16T22:00:00Z']) {
+  test(`12:00 Moscow exports October 15 two days after the work date (${now})`, async () => {
     const { schedule, timers, calls } = loadScheduler('true', now);
     schedule();
-    assert.equal(timers[0].delay, Date.parse('2026-10-15T09:00:00Z') - Date.parse(now));
+    assert.equal(timers[0].delay, Date.parse('2026-10-17T09:00:00Z') - Date.parse(now));
     await timers[0].callback();
-    assert.equal(calls.lastDate, '2026-10-14');
+    assert.equal(calls.lastDate, '2026-10-15');
   });
 }
 
 test('after Moscow noon, the next run is tomorrow at 09:00 UTC', () => {
-  const { schedule, timers } = loadScheduler('true', '2026-10-15T09:01:00Z');
+  const { schedule, timers } = loadScheduler('true', '2026-10-17T09:01:00Z');
   schedule();
   assert.equal(timers[0].delay, 23 * 60 * 60 * 1000 + 59 * 60 * 1000);
 });
+
+for (const now of ['2026-10-16T07:35:00Z', '2026-10-16T10:00:00Z']) {
+  test(`October 16 is skipped without reading data or writing to Google (${now})`, async () => {
+    const { schedule, timers, calls } = loadScheduler('true', now);
+    schedule();
+    assert.deepEqual(calls, { database: 0, google: 0 });
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].delay, Date.parse('2026-10-17T09:00:00Z') - Date.parse(now));
+    await timers[0].callback();
+    assert.equal(calls.lastDate, '2026-10-15');
+  });
+}
+
+for (const [now, expected] of [
+  ['2026-11-01T08:00:00Z', '2026-10-30'],
+  ['2027-01-01T08:00:00Z', '2026-12-30'],
+  ['2028-03-01T08:00:00Z', '2028-02-28'],
+]) {
+  test(`two-calendar-day delay handles month/year boundaries (${now})`, async () => {
+    const { schedule, timers, calls } = loadScheduler('true', now);
+    schedule();
+    assert.equal(timers[0].delay, 60 * 60 * 1000);
+    await timers[0].callback();
+    assert.equal(calls.lastDate, expected);
+  });
+}
 
 test('noon export resolves EE and UD names from items, and preserves manual names', async () => {
   const timers = [];
@@ -99,6 +125,9 @@ test('explicit opt-in retains the scheduler, and pausing stops it from schedulin
   const timers = [];
   let databaseCalls = 0;
   const context = {
+    Date: class extends Date {
+      constructor(...args) { super(...(args.length ? args : ['2026-10-17T08:00:00Z'])); }
+    },
     process: { env },
     console: { log() {}, error() {} },
     setTimeout: (callback, delay) => timers.push({ callback, delay }),

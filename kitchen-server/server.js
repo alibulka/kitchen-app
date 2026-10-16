@@ -76,7 +76,7 @@ attachWebSocketUpgrade(server);
 const PORT = process.env.PORT || 3000;
 server.keepAliveTimeout = 5000;
 
-// Запись в "Передача с кухни на СКЛАД" в 12:00 следующего дня после дня работ
+// Запись в "Передача с кухни на СКЛАД" через день после дня работ, в 12:00 МСК.
 let appendToKitchenTransfer;
 try { ({ appendToKitchenTransfer } = require('./lib/kitchen-transfer-sheet')); } catch {}
 
@@ -92,12 +92,16 @@ function scheduleNoonTransferSync() {
   const moscowToday = new Date(now.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const next = new Date(`${moscowToday}T09:00:00.000Z`);
   if (next <= now) next.setUTCDate(next.getUTCDate() + 1);
+  // 16 октября передачу уже внесли: при переходе на новое расписание
+  // первый запуск — 17 октября 2026 в 12:00 МСК, за работы 15 октября.
+  const firstRun = new Date('2026-10-17T09:00:00.000Z');
+  if (next < firstRun) next.setTime(firstRun.getTime());
   const delay = next - now;
   setTimeout(async () => {
-    // Записываем данные за вчера
-    const yesterday = new Date(next);
-    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-    const date = yesterday.toISOString().slice(0, 10);
+    // Дата работ на два календарных дня раньше даты выгрузки.
+    const workDate = new Date(next);
+    workDate.setUTCDate(workDate.getUTCDate() - 2);
+    const date = workDate.toISOString().slice(0, 10);
     console.log(`[noon-transfer] Запуск записи передачи за ${date}`);
     try {
       if (appendToKitchenTransfer && process.env.GOOGLE_CREDENTIALS_JSON) {
