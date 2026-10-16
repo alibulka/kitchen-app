@@ -32,11 +32,8 @@ function makeFilename(originalname) {
 }
 
 async function savePhoto(filename, buffer) {
-  try {
-    await objectStorage.putObject(filename, buffer);
-  } catch {
-    fs.writeFileSync(path.join(UPLOADS_DIR, filename), buffer);
-  }
+  // Never report success for a photo stored only on the deployment's local disk.
+  await objectStorage.putObject(filename, buffer);
 }
 
 // One image may be used both in a check and in its standard.

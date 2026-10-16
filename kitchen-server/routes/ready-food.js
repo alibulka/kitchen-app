@@ -23,11 +23,8 @@ function makeFilename(originalname) {
 }
 
 async function savePhoto(filename, buffer) {
-  try {
-    await objectStorage.putObject(filename, buffer);
-  } catch {
-    fs.writeFileSync(path.join(UPLOADS_DIR, filename), buffer);
-  }
+  // A failed durable upload must remain an error, not become a local-only photo.
+  await objectStorage.putObject(filename, buffer);
 }
 
 async function deletePhotoIfUnused(filename) {
@@ -154,11 +151,11 @@ router.post('/seed', async (req, res) => {
     if (!Array.isArray(products) || !Array.isArray(wrappers))
       return res.status(400).json({ error: 'products and wrappers arrays required' });
     await pool.withTransaction(async client => {
-      await client.query('DELETE FROM ready_food_wrappers');
-      await client.query('DELETE FROM ready_food_products');
+      // Imports are additive. An incomplete file must not erase old links,
+      // descriptions or manually edited names.
       for (const p of products) {
         await client.query(
-          'INSERT INTO ready_food_products(id, name) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET name=$2',
+          'INSERT INTO ready_food_products(id, name) VALUES($1,$2) ON CONFLICT(id) DO NOTHING',
           [p.id, p.name]
         );
       }
