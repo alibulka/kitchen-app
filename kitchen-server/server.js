@@ -77,31 +77,31 @@ attachWebSocketUpgrade(server);
 const PORT = process.env.PORT || 3000;
 server.keepAliveTimeout = 5000;
 
-// Запись в "Передача с кухни на СКЛАД" через день после дня работ, в 12:00 МСК.
+// Ежедневная запись в "Передача с кухни на СКЛАД" на следующий день работ, в 15:00 МСК.
 let appendToKitchenTransfer;
 try { ({ appendToKitchenTransfer } = require('./lib/kitchen-transfer-sheet')); } catch {}
 
 function scheduleNoonTransferSync() {
   // Включается отдельно для продовой среды.
   if (process.env.DH_NOON_TRANSFER_SYNC_ENABLED !== 'true') {
-    console.log('[noon-transfer] Автоматическая запись в 12:00 отключена');
+    console.log('[noon-transfer] Автоматическая запись в 15:00 МСК отключена');
     return;
   }
   const now = new Date();
-  // Москва UTC+3: полдень МСК всегда соответствует 09:00 UTC.
+  // Москва UTC+3: 15:00 МСК всегда соответствует 12:00 UTC.
   // Не зависим от TZ сервера, в том числе при определении дня работ.
   const moscowToday = new Date(now.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const next = new Date(`${moscowToday}T09:00:00.000Z`);
+  const next = new Date(`${moscowToday}T12:00:00.000Z`);
   if (next <= now) next.setUTCDate(next.getUTCDate() + 1);
-  // 16 октября передачу уже внесли: при переходе на новое расписание
-  // первый запуск — 17 октября 2026 в 12:00 МСК, за работы 15 октября.
-  const firstRun = new Date('2026-10-17T09:00:00.000Z');
+  // Работы за 15 октября уже перенесли вручную. Первый запуск нового
+  // ежедневного расписания — 17 октября в 15:00 МСК, за работы 16 октября.
+  const firstRun = new Date('2026-10-17T12:00:00.000Z');
   if (next < firstRun) next.setTime(firstRun.getTime());
   const delay = next - now;
   setTimeout(async () => {
-    // Дата работ на два календарных дня раньше даты выгрузки.
+    // Дата работ — предыдущий календарный день, а не дата сохранения.
     const workDate = new Date(next);
-    workDate.setUTCDate(workDate.getUTCDate() - 2);
+    workDate.setUTCDate(workDate.getUTCDate() - 1);
     const date = workDate.toISOString().slice(0, 10);
     console.log(`[noon-transfer] Запуск записи передачи за ${date}`);
     try {
@@ -146,7 +146,7 @@ function scheduleNoonTransferSync() {
     }
     scheduleNoonTransferSync();
   }, delay);
-  console.log(`[noon-transfer] Следующий запуск в 12:00 МСК (${next.toISOString()}, через ${Math.round(delay / 60000)} мин)`);
+  console.log(`[noon-transfer] Следующий запуск в 15:00 МСК (${next.toISOString()}, через ${Math.round(delay / 60000)} мин)`);
 }
 
 // Ночная синхронизация фактов в Google Sheets в 23:50

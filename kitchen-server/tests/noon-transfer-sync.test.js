@@ -37,18 +37,18 @@ function loadScheduler(flag, now) {
   return { schedule: context.scheduleNoonTransferSync, timers, calls };
 }
 
-for (const now of ['2026-10-17T08:49:00Z', '2026-10-16T22:00:00Z']) {
-  test(`12:00 Moscow exports October 15 two days after the work date (${now})`, async () => {
+for (const now of ['2026-10-17T11:49:00Z', '2026-10-17T10:01:00Z', '2026-10-16T22:00:00Z']) {
+  test(`15:00 Moscow exports October 16 on the next day (${now})`, async () => {
     const { schedule, timers, calls } = loadScheduler('true', now);
     schedule();
-    assert.equal(timers[0].delay, Date.parse('2026-10-17T09:00:00Z') - Date.parse(now));
+    assert.equal(timers[0].delay, Date.parse('2026-10-17T12:00:00Z') - Date.parse(now));
     await timers[0].callback();
-    assert.equal(calls.lastDate, '2026-10-15');
+    assert.equal(calls.lastDate, '2026-10-16');
   });
 }
 
-test('after Moscow noon, the next run is tomorrow at 09:00 UTC', () => {
-  const { schedule, timers } = loadScheduler('true', '2026-10-17T09:01:00Z');
+test('after 15:00 Moscow, the next run is tomorrow at 12:00 UTC', () => {
+  const { schedule, timers } = loadScheduler('true', '2026-10-17T12:01:00Z');
   schedule();
   assert.equal(timers[0].delay, 23 * 60 * 60 * 1000 + 59 * 60 * 1000);
 });
@@ -59,18 +59,19 @@ for (const now of ['2026-10-16T07:35:00Z', '2026-10-16T10:00:00Z']) {
     schedule();
     assert.deepEqual(calls, { database: 0, google: 0 });
     assert.equal(timers.length, 1);
-    assert.equal(timers[0].delay, Date.parse('2026-10-17T09:00:00Z') - Date.parse(now));
+    assert.equal(timers[0].delay, Date.parse('2026-10-17T12:00:00Z') - Date.parse(now));
     await timers[0].callback();
-    assert.equal(calls.lastDate, '2026-10-15');
+    assert.equal(calls.lastDate, '2026-10-16');
   });
 }
 
 for (const [now, expected] of [
-  ['2026-11-01T08:00:00Z', '2026-10-30'],
-  ['2027-01-01T08:00:00Z', '2026-12-30'],
-  ['2028-03-01T08:00:00Z', '2028-02-28'],
+  ['2026-10-18T11:00:00Z', '2026-10-17'],
+  ['2026-11-01T11:00:00Z', '2026-10-31'],
+  ['2027-01-01T11:00:00Z', '2026-12-31'],
+  ['2028-03-01T11:00:00Z', '2028-02-29'],
 ]) {
-  test(`two-calendar-day delay handles month/year boundaries (${now})`, async () => {
+  test(`daily next-calendar-day export handles subsequent days and month/year boundaries (${now})`, async () => {
     const { schedule, timers, calls } = loadScheduler('true', now);
     schedule();
     assert.equal(timers[0].delay, 60 * 60 * 1000);
@@ -109,6 +110,46 @@ test('noon export resolves EE and UD names from items, and preserves manual name
   await timers[0]();
   assert.deepEqual(Array.from(exported, item => item.name), ['ДХ Курица', 'ДХ УД Индейка', 'ДХ ручная']);
   assert.equal(exported[1].to_kitchen_excess, 4);
+});
+
+test('every subsequent day runs at 15:00 Moscow and reads the latest saved distribution at execution', async () => {
+  let now = '2026-10-17T11:00:00Z';
+  let savedQty = 10;
+  const timers = [], reads = [], exports = [];
+  const context = {
+    Date: class extends Date {
+      constructor(...args) { super(...(args.length ? args : [now])); }
+    },
+    process: { env: { DH_NOON_TRANSFER_SYNC_ENABLED: 'true', GOOGLE_CREDENTIALS_JSON: 'test-only' } },
+    console: { log() {}, error(message, error) { throw new Error(error); } },
+    setTimeout: (callback, delay) => timers.push({ callback, delay }),
+    pool: { query: async (sql, params) => {
+      if (sql.includes('FROM shift_dh_storage')) {
+        reads.push(params[0]);
+        return { rows: [{ item_id: 8981, name: 'ДХ Фарш', to_kitchen: savedQty, label_date: params[0] }] };
+      }
+      return { rows: [] };
+    } },
+    appendToKitchenTransfer: async (items, date) => {
+      exports.push({ date, qty: items[0].to_kitchen });
+      return { appended: 1, updated: 0 };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(scheduler, context);
+  context.scheduleNoonTransferSync();
+  assert.equal(reads.length, 0, 'do not snapshot quantities when setting the timer');
+  assert.equal(timers[0].delay, 60 * 60 * 1000);
+  savedQty = 42;
+  now = '2026-10-17T12:00:00Z';
+  await timers[0].callback();
+  assert.equal(timers[1].delay, 24 * 60 * 60 * 1000);
+  savedQty = 73;
+  now = '2026-10-18T12:00:00Z';
+  await timers[1].callback();
+  assert.deepEqual(reads, ['2026-10-16', '2026-10-17']);
+  assert.deepEqual(exports, [{ date: '2026-10-16', qty: 42 }, { date: '2026-10-17', qty: 73 }]);
+  assert.equal(timers[2].delay, 24 * 60 * 60 * 1000);
 });
 
 for (const flag of [undefined, 'false', '', '1', 'TRUE']) {
