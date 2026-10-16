@@ -9957,6 +9957,7 @@ function DXFactsTab({dateKey, archiveIndex}) {
     setSaving(true); setSaveStatus('');
     try {
       const dhIds = new Set((shiftData.dhItems || []).map(d => d.item.id));
+      const dhFactsById = new Map();
       const newFacts = {};
       Object.entries(shiftData.shift.facts || {}).forEach(([k, v]) => {
         const m = k.match(/^.+-(\d+)-pl-\d+$/);
@@ -9968,6 +9969,7 @@ function DXFactsTab({dateKey, archiveIndex}) {
           ? Number(factInputs[item.id])
           : (factTotals[item.id] ?? 0);
         newFacts[`${stationKey}-${item.id}-pl-0`] = val;
+        dhFactsById.set(String(item.id), { item_id: String(item.id), fact: val });
       });
       const savedManual = manualItems.map(it => ({
         uid: it.uid,
@@ -9977,16 +9979,31 @@ function DXFactsTab({dateKey, archiveIndex}) {
         fact: Number(it.fact) || 0,
       }));
       const newShift = { ...shiftData.shift, facts: newFacts, manualDhItems: savedManual };
+      savedManual.forEach(it => {
+        const id = String(it.id || it.uid);
+        dhFactsById.set(id, { item_id: id, fact: it.fact });
+      });
       const r = await fetch(`/api/shifts/${selDate}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shift: newShift, syncControl: true }),
+        body: JSON.stringify({ shift: newShift, syncControl: true, dhFacts: [...dhFactsById.values()] }),
       });
       if (r.ok) {
+        const result = await r.json();
         setShiftData(prev => ({ ...prev, shift: newShift }));
         setFactInputs({});
-        setSaveStatus('ok');
-        setTimeout(() => setSaveStatus(''), 2500);
+        const sync = result.dhFactsSync;
+        if (!sync) setSaveStatus('sheet-warn:Сервер не подтвердил запись факта в таблицу');
+        else if (sync.status === 'error' || sync.status === 'disabled') {
+          setSaveStatus('sheet-warn:'+sync.message);
+        } else if (sync.unmatched?.length) {
+          setSaveStatus('sheet-warn:Нет строк на выбранную дату для ID: '+sync.unmatched.map(it => it.itemId).join(', '));
+        } else if (result.controlSync?.status === 'error') {
+          setSaveStatus('sheet-warn:Ошибка записи в «Контроль 2026»: '+result.controlSync.message);
+        } else {
+          setSaveStatus('ok');
+          setTimeout(() => setSaveStatus(''), 2500);
+        }
       } else setSaveStatus('error');
     } catch { setSaveStatus('error'); }
     setSaving(false);
@@ -10155,6 +10172,8 @@ function DXFactsTab({dateKey, archiveIndex}) {
         }, saving ? 'Сохранение...' : 'Сохранить факт'),
         saveStatus==='ok' && e('span',{style:{color:'var(--ok,#16a34a)', fontWeight:600}},'✓ Сохранено'),
         saveStatus==='error' && e('span',{style:{color:'var(--danger,#dc2626)'}},'Ошибка сохранения'),
+        saveStatus.startsWith('sheet-warn:') && e('span',{style:{color:'#b45309',fontSize:13}},
+          'Факт сохранён в трекере. '+saveStatus.slice(11)),
       )
     )
   );

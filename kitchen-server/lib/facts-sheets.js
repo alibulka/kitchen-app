@@ -62,8 +62,16 @@ function httpsReq(method, host, path, token, body, contentType) {
     if (contentType) headers['Content-Type'] = contentType;
     if (buf) headers['Content-Length'] = buf.length;
     const req = https.request({ host, path, method, headers },
-      res => { let d = ''; res.on('data', c => d += c); res.on('end', () => { try { resolve(JSON.parse(d)); } catch { reject(new Error(d)); } }); });
+      res => { let d = ''; res.on('data', c => d += c); res.on('end', () => {
+        try {
+          const result = JSON.parse(d);
+          if (res.statusCode >= 400 || result.error) {
+            reject(new Error(result.error?.message || `Google Sheets: HTTP ${res.statusCode}`));
+          } else resolve(result);
+        } catch { reject(new Error('Некорректный ответ Google Sheets')); }
+      }); });
     req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('Google Sheets: превышено время ожидания')));
     if (buf) req.write(buf);
     req.end();
   });
@@ -138,7 +146,8 @@ async function writeFacts(updates) {
 
 // ─── Второй документ: Wrapper ID + Дата → Резерв факт (колонка E) ────────────
 // Структура: A=Wrapper ID, B=Название, C=Дата работ, D=Резерв план, E=Резерв факт
-// updates: [{itemId, planDate, factValue}] — упаковка игнорируется, факт суммируется по позиции+дате
+// updates из «Факт ДХ»: [{itemId, planDate, factValue}].
+// planDate — выбранная дата работ, не дата старого плана.
 
 const SPREADSHEET_ID_2  = process.env.FACTS2_SPREADSHEET_ID || '1Ru1gXNP-1eN31FWTtwJI6E57ccHhh1XkdDe9Llq9bqU';
 const SHEET_NAME_2      = process.env.FACTS2_SHEET_NAME     || 'Лист1';
@@ -148,9 +157,11 @@ const COL2_DATE       = 2; // C
 const COL2_FACT       = 4; // E
 
 async function writeFacts2(updates) {
-  if (!FACTS_SHEETS_ENABLED) { console.log('[facts-sheets2] запись отключена для этого окружения'); return; }
-  if (!getCreds()) { console.warn('[facts-sheets2] credentials отсутствуют'); return; }
-  if (!updates.length) return;
+  if (!FACTS_SHEETS_ENABLED) {
+    return { status: 'disabled', written: 0, message: 'Запись факта в таблицу отключена для этого окружения' };
+  }
+  if (!getCreds()) throw new Error('Отсутствует доступ к Google Sheets');
+  if (!updates.length) return { ok: true, written: 0, unmatched: [] };
 
   // Схлопываем по itemId+date — суммируем факт по всем упаковкам
   const totals = {};
@@ -181,13 +192,18 @@ async function writeFacts2(updates) {
   }
 
   const batchData = [];
+  const unmatched = [];
   for (const [key, total] of Object.entries(totals)) {
     const rowNum = index[key];
-    if (!rowNum) { console.warn(`[facts-sheets2] строка не найдена: ${key}`); continue; }
+    if (!rowNum) {
+      const separator = key.indexOf('|');
+      unmatched.push({ itemId: key.slice(0, separator), planDate: key.slice(separator + 1) });
+      continue;
+    }
     batchData.push({ range: `${SHEET_NAME_2}!E${rowNum}`, values: [[total]] });
   }
 
-  if (!batchData.length) { console.log('[facts-sheets2] нет совпадений для обновления'); return; }
+  if (!batchData.length) return { ok: true, written: 0, unmatched };
 
   const body = JSON.stringify({ valueInputOption: 'RAW', data: batchData });
   await httpsReq('POST', 'sheets.googleapis.com',
@@ -195,6 +211,7 @@ async function writeFacts2(updates) {
     token, body, 'application/json');
 
   console.log(`[facts-sheets2] обновлено ${batchData.length} ячеек`);
+  return { ok: true, written: batchData.length, unmatched };
 }
 
 module.exports = { writeFacts, writeFacts2 };

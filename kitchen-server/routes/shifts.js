@@ -413,7 +413,7 @@ async function syncFactsToSheet(date, factsMap) {
 
   if (updates.length) {
     await writeFacts(updates);
-    if (writeFacts2) await writeFacts2(updates);
+    // Второй файл получает факт только из явного сохранения вкладки «Факт ДХ».
   }
 }
 
@@ -475,8 +475,16 @@ router.get('/:date', async (req, res) => {
 
 router.post('/:date', async (req, res) => {
   const { date } = req.params;
-  const { shift, clientId, syncControl } = req.body;
+  const { shift, clientId, syncControl, dhFacts } = req.body;
   if (!shift) return res.status(400).json({ error: 'shift required' });
+  if (dhFacts !== undefined) {
+    if (!syncControl || !Array.isArray(dhFacts) || dhFacts.some(it =>
+      !it || !String(it.item_id ?? '').trim() || typeof it.fact !== 'number' ||
+      !Number.isFinite(it.fact) || it.fact < 0
+    ) || new Set(dhFacts.map(it => String(it.item_id).trim())).size !== dhFacts.length) {
+      return res.status(400).json({ error: 'Некорректный список фактов ДХ' });
+    }
+  }
 
   try {
     await saveShift(date, shift);
@@ -485,12 +493,13 @@ router.post('/:date', async (req, res) => {
       const msg = JSON.stringify({ type: 'shift_updated', date, shift, clientId: clientId || null });
       wss.clients.forEach(c => { if (c.readyState === 1) c.send(msg); });
     }
-    res.json({ ok: true });
-    // Google Sheets receive the persisted daily facts only from the nightly job.
+    // Обычные отметки цехов не запускают выгрузку. Только явное сохранение Факта ДХ.
+    let controlSync = null;
+    let dhFactsSync = null;
     const factsKeys = shift.facts ? Object.keys(shift.facts) : [];
     // Запись в "Контроль 2026" при сохранении Факта ДХ
     console.log('[control-debug] syncControl=', syncControl, 'fn=', !!writeFactsToControlSheet, 'creds=', !!process.env.GOOGLE_CREDENTIALS_JSON, 'factsKeys=', factsKeys.length);
-    if (syncControl && writeFactsToControlSheet && process.env.GOOGLE_CREDENTIALS_JSON && factsKeys.length > 0) {
+    if (syncControl && writeFactsToControlSheet && process.env.GOOGLE_CREDENTIALS_JSON) {
       const factTotals = {};
       factsKeys.forEach(k => {
         const m = k.match(RE_FACT_KEY);
@@ -513,10 +522,28 @@ router.post('/:date', async (req, res) => {
         }
       });
       console.log('[control-debug] items=', items.length, 'date=', date);
-      writeFactsToControlSheet(date, items)
-        .then(r => console.log('[control-debug] result=', JSON.stringify(r)))
-        .catch(e => console.error('[dh-control-sheet] Ошибка:', e.message));
+      try {
+        controlSync = await writeFactsToControlSheet(date, items);
+        console.log('[control-debug] result=', JSON.stringify(controlSync));
+      } catch (e) {
+        console.error('[dh-control-sheet] Ошибка:', e.message);
+        controlSync = { status: 'error', message: e.message };
+      }
     }
+    if (syncControl && dhFacts !== undefined) {
+      try {
+        if (typeof writeFacts2 !== 'function') throw new Error('Выгрузка факта ДХ недоступна');
+        // Дата берётся из выбранной смены, без переноса на старые плановые даты.
+        // Передаём только позиции, показанные во вкладке «Факт ДХ», не все факты цехов.
+        dhFactsSync = await writeFacts2(dhFacts.map(it => ({
+          itemId: String(it.item_id).trim(), planDate: date, factValue: it.fact,
+        })));
+      } catch (e) {
+        console.error('[dh-facts-sheet] Ошибка:', e.message);
+        dhFactsSync = { status: 'error', message: e.message };
+      }
+    }
+    res.json({ ok: true, controlSync, dhFactsSync });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

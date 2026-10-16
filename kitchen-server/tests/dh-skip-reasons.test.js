@@ -19,9 +19,9 @@ const components = {
 const nodes = node => !node || typeof node !== 'object' ? [] : [node, ...node.children.flatMap(nodes)];
 const text = node => typeof node === 'string' ? node : (node?.children || []).map(text).join(' ');
 
-function render(tab, { reasons = {}, fact = 0, date = '2026-10-15' } = {}) {
+function render(tab, { reasons = {}, fact = 0, date = '2026-10-15', reply } = {}) {
   const shift = {
-    facts: { 'meat-8874-pl-0': fact },
+    facts: { 'meat-8874-pl-0': fact, 'packing-123-pl-0': 999 },
     skipReasons: reasons,
     manualDhItems: [{ uid: 'manual', id: 9004, name: 'ДХ ручная', plan: 10, fact: 2 }],
   };
@@ -46,13 +46,15 @@ function render(tab, { reasons = {}, fact = 0, date = '2026-10-15' } = {}) {
     console,
     fetch: async (url, options) => {
       requests.push({ url, body: JSON.parse(options.body) });
-      return { ok: true, json: async () => ({ sheetSync: { written: 1 } }) };
+      return { ok: true, json: async () => reply || ({
+        sheetSync: { written: 1 }, dhFactsSync: { ok: true, written: 2, unmatched: [] },
+      }) };
     },
   };
   vm.createContext(context);
   vm.runInContext(helpers + '\n' + components[tab], context);
   const tree = tab === 'facts' ? context.DXFactsTab({ dateKey: date }) : context.DXDistributionTab({ dateKey: date });
-  return { tree, context, shift, before, requests };
+  return { tree, context, shift, before, requests, state };
 }
 
 for (const tab of Object.keys(components)) {
@@ -96,12 +98,27 @@ for (const tab of Object.keys(components)) {
     if (tab === 'facts') {
       assert.equal(requests[0].body.shift.skipReasons['meat-8874-pl-0'], 'no_material');
       assert.equal(requests[0].body.shift.facts['meat-8874-pl-0'], 12);
+      assert.deepEqual(requests[0].body.dhFacts, [
+        { item_id: '8874', fact: 12 }, { item_id: '9004', fact: 2 },
+      ]);
     } else {
       assert.equal(requests[0].body.items.find(it => it.item_id === 8874).total_fact, 12);
       assert.equal(requests[0].body.skipReasons, undefined);
     }
   });
 }
+
+test('Fact DH displays export failure or missing-date warning instead of saved success', async () => {
+  for (const dhFactsSync of [
+    { status: 'error', message: 'Google unavailable' },
+    { status: 'disabled', message: 'Disabled' },
+    { ok: true, unmatched: [{ itemId: '8874' }] },
+  ]) {
+    const { tree, state } = render('facts', { reply: { dhFactsSync } });
+    await nodes(tree).find(n => n.type === 'button' && text(n) === 'Сохранить факт').props.onClick();
+    assert.match(state[5], /^sheet-warn:/);
+  }
+});
 
 test('only current item/packing-line keys are aggregated, with exact item IDs', () => {
   const { context } = render('facts');
