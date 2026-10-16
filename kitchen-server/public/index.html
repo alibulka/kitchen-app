@@ -13154,6 +13154,12 @@ function ManagerTechnologistTasks(){
     )
   );
 }
+function technologistManagerTaskCounts(tasks){
+  return [
+    tasks.filter(task=>task.status==='completed').length,
+    tasks.filter(task=>task.status!=='cancelled').length,
+  ];
+}
 function TechnologistManagerTasks({onCountChange}){
   const [tasks,setTasks]=useState([]);
   const [loading,setLoading]=useState(true);
@@ -13173,8 +13179,7 @@ function TechnologistManagerTasks({onCountChange}){
       const list=data.tasks||[];
       setTasks(list);
       if(onCountChange){
-        const done=list.filter(t=>t.status==='completed').length;
-        onCountChange(done,list.length);
+        onCountChange(...technologistManagerTaskCounts(list));
       }
     }
     catch(err){setError(err.message);}
@@ -13743,8 +13748,7 @@ function TechnologistPage({initialActId=null,standalone=false}) {
   useEffect(()=>{
     technologistTaskRequest('/','technologist').then(data=>{
       const list=data.tasks||[];
-      const done=list.filter(t=>t.status==='completed').length;
-      setManagerTaskCount([done,list.length]);
+      setManagerTaskCount(technologistManagerTaskCounts(list));
     }).catch(()=>{});
   },[]);
 
@@ -13921,7 +13925,7 @@ function TechnologistPage({initialActId=null,standalone=false}) {
     tab==='library'&&e(LibraryTab,{standards,onReload:async()=>{await reloadStandards();}}),
     tab==='acts'&&e(ActsPage,{key:openActId||'acts',initialActId:openActId,
       onActDeleted:(id)=>setActBySheetId(prev=>{const next={...prev};Object.keys(next).forEach(k=>{if(next[k]?.id===id)delete next[k];});return next;}),
-      onCountChange:(d,t)=>setActsCount([d,t])}),
+    }),
     tab==='prorabotki'&&e(ProrabotkaTab,{actBySheetId,setActBySheetId,onActCreated:(actId)=>{setOpenActId(actId);setTab('acts');},onCountChange:(d,t)=>setProrabotkaCount([d,t])}),
 
     // Модалка добавления
