@@ -655,6 +655,9 @@ async function initDb(pool) {
     }
   }
 
+  // One-time, transactional data import. Never executes the snapshot's DDL.
+  await require('./lib/ready-food-seed').seedReadyFood(pool);
+
   console.log(`DB ready (${process.env.DATABASE_URL ? 'PostgreSQL' : 'SQLite'})`);
 }
 

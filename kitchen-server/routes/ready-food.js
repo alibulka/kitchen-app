@@ -98,19 +98,8 @@ router.get('/today-plan', async (req, res) => {
       for (const ws of wrStds) shouldHaveStdIds.add(ws.id);
     }
 
-    // Удаляем pending-задания за эту дату которых больше нет в плане
-    const { rows: existingTasks } = await pool.query(
-      `SELECT qt.id, qt.standard_id FROM quality_tasks qt
-       JOIN quality_standards qs ON qs.id = qt.standard_id
-       WHERE qt.date=$1 AND qs.company IN ('блюдо','ГЕ') AND qt.status='pending'`,
-      [date]
-    );
-    for (const t of existingTasks) {
-      if (!shouldHaveStdIds.has(t.standard_id)) {
-        await pool.query('DELETE FROM quality_tasks WHERE id=$1', [t.id]);
-      }
-    }
-
+    // План только добавляет задания. Ручные и автоматические задания сохраняются,
+    // даже если позицию удалили из таблицы или сняли флаг «проверять всегда».
     // Создаём задания которых ещё нет
     let dishCount = 0, wrapperCount = 0;
     for (const stdId of shouldHaveStdIds) {
