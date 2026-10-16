@@ -4,7 +4,7 @@ const express = require('express');
 const { pool } = require('../db');
 const router = require('../routes/technologist-tasks');
 
-test('manager creates tasks and technologist can only complete or cancel them', async t => {
+test('manager and technologist create tasks; only technologist completes or cancels', async t => {
   const originalQuery = pool.query;
   const tasks = [];
   let nextId = 1;
@@ -66,10 +66,18 @@ test('manager creates tasks and technologist can only complete or cancel them', 
     headers: { 'Content-Type': 'application/json', 'X-User-Role': role, ...(options.headers || {}) },
   });
 
-  assert.equal((await request('', 'technologist', {
+  assert.equal((await request('', 'kitchen', {
     method: 'POST',
     body: JSON.stringify({ title: 'Задание', planned_date: '2026-09-25', description: 'Описание' }),
   })).status, 403);
+  const ownTaskResponse = await request('', 'technologist', {
+    method: 'POST',
+    body: JSON.stringify({ title: 'Своё задание', planned_date: '2026-09-25', description: 'Описание' }),
+  });
+  assert.equal(ownTaskResponse.status, 201);
+  const ownTask = (await ownTaskResponse.json()).task;
+  assert.equal(ownTask.title, 'Своё задание');
+  assert.equal((await request(`/${ownTask.id}`, 'manager', { method: 'DELETE' })).status, 200);
   assert.equal((await request('', 'manager', {
     method: 'POST',
     body: JSON.stringify({ title: 'Неверная дата', planned_date: '2026-02-31', description: 'Описание' }),

@@ -37,6 +37,7 @@ app.use('/api/acts',     require('./routes/acts'));
 app.use('/api/prorabotki', require('./routes/prorabotki'));
 app.use('/api/technologist-tasks', require('./routes/technologist-tasks'));
 app.use('/api/raw-material',      require('./routes/raw-material'));
+app.use('/api/ready-food',        require('./routes/ready-food'));
 const objectStorage = require('./lib/objectStorage');
 app.get('/uploads/:filename', async (req, res) => {
   const filename = path.basename(req.params.filename);

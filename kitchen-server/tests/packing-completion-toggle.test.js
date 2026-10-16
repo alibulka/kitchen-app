@@ -41,6 +41,7 @@ function packing({ qty = 33, warehouse = 2, fact, done = false, yesterdayFact, e
     },
     useRef: value => ({ current: value }),
     useEffect: () => {},
+    SkipPicker: function SkipPicker() {},
     e: (type, props, ...children) => ({
       type, props: props || {}, children: children.flat(Infinity).filter(x => x != null && x !== false),
     }),
@@ -118,8 +119,9 @@ test('a genuinely short fact still requires a reason before completion', () => {
   p.clickEmployee();
   assert.equal(p.state[0], 0);
   assert.equal(p.context.shift.doneFlags[p.key], false);
-  const reason = nodes(p.render()).find(n => n.type === 'button' && text(n) === 'Нет сырья');
-  reason.props.onClick();
+  const picker = nodes(p.render()).find(n => n.type === p.context.SkipPicker);
+  assert.ok(picker, 'a short fact opens the shared reason picker');
+  picker.props.onSave('no_material');
   assert.equal(p.context.shift.skipReasons[p.key], 'no_material');
   assert.equal(p.context.shift.doneFlags[p.key], true);
   assert.equal(p.context.shift.facts[p.key], '32');
