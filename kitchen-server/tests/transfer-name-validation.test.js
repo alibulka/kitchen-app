@@ -15,7 +15,9 @@ function setup() {
   };
   const context = {
     module: { exports: {} },
-    require: name => name === './sheets-utils' ? utils : { pool: { query: async () => ({ rows: [] }) } },
+    require: name => name === './sheets-utils' ? utils :
+      name === './kitchen-distribution-rows' ? require('../lib/kitchen-distribution-rows') :
+        { pool: { query: async () => ({ rows: [] }) } },
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib/kitchen-transfer-sheet.js'), 'utf8'), context);
   return { append: context.module.exports.appendToKitchenTransfer, calls };

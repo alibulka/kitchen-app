@@ -76,6 +76,7 @@ test('moving either kitchen tab to a new spreadsheet does not overwrite legacy r
       require: name => {
         if (name === './sheets-utils') return helpers;
         if (name === '../db') return { pool };
+        if (name === './kitchen-distribution-rows') return require('../lib/kitchen-distribution-rows');
         throw new Error('Unexpected dependency');
       },
     };
