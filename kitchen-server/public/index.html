@@ -11658,8 +11658,6 @@ function ManagerPage({dateKey, shift, onShiftChange, allEmployees, onEmployeesCh
         '🧪 Акты проработки'),
       e('button',{className:'mgr-tab'+(tab==='dh-storage'?' active':''),onClick:()=>switchTab('dh-storage')},
         '📦 ДХ / Склад'),
-      e('button',{className:'mgr-tab'+(tab==='issuance'?' active':''),onClick:()=>switchTab('issuance')},
-        '🥩 Выдача'),
     ),
     tab==='dashboard' && e(DashboardTab,{dateKey,shift,allEmployees,archiveIndex,activeTcEE,activeTcUD,globalStationConfig,shopGroups,precutConfig}),
     tab==='kitchen' && (
@@ -11683,8 +11681,7 @@ function ManagerPage({dateKey, shift, onShiftChange, allEmployees, onEmployeesCh
     tab==='techTasks' && e(ManagerTechnologistTasks),
     tab==='product' && e(ProductJournalPage,null),
     tab==='acts' && e(ActsPage,{isManager:true}),
-    tab==='dh-storage' && e(DXStorageTab,{dateKey,shift,activeTcEE,activeTcUD,archiveIndex}),
-    tab==='issuance'  && e(IssuanceTab,{dateKey,activeTcEE,activeTcUD,shift})
+    tab==='dh-storage' && e(DXStorageTab,{dateKey,shift,activeTcEE,activeTcUD,archiveIndex})
   );
 }
 
@@ -11726,7 +11723,6 @@ function KitchenManagerPage({dateKey, shift, onShiftChange, allTechcards, active
     tab==='upload' && e(TechcardsTab, {shift, allTechcards, activeTcEE, activeTcUD,
       onApplyTechcard, onDeactivate, onRefreshTechcards}),
     tab==='dh-storage' && e(DXStorageTab, {dateKey, shift, activeTcEE, activeTcUD, archiveIndex}),
-    tab==='issuance'  && e(IssuanceTab, {dateKey, activeTcEE, activeTcUD, shift}),
   );
 }
 
