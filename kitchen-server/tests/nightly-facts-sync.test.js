@@ -127,9 +127,9 @@ function nightly({ hasShift = true, fail = false, now = '2026-10-06T12:00:00Z' }
     run: async (lateBy = 0) => {
       const timer = timers.shift();
       const moscowDay = new Date(clock + 3 * 3600000).toISOString().slice(0, 10);
-      const expected = new Date(`${moscowDay}T20:00:00Z`);
+      const expected = new Date(`${moscowDay}T20:40:00Z`);
       if (expected.getTime() <= clock) expected.setUTCDate(expected.getUTCDate() + 1);
-      assert.equal(timer.delay, expected.getTime() - clock, 'Run at 23:00 Moscow regardless of server timezone');
+      assert.equal(timer.delay, expected.getTime() - clock, 'Run at 23:40 Moscow regardless of server timezone');
       clock += timer.delay + lateBy;
       await timer.callback();
       return expected.toISOString().slice(0, 10);
@@ -137,7 +137,7 @@ function nightly({ hasShift = true, fail = false, now = '2026-10-06T12:00:00Z' }
   };
 }
 
-test('the 23:00 Moscow job reads the latest persisted facts only when it fires, retaining zero, null and line keys', async () => {
+test('the 23:40 Moscow job reads the latest persisted facts only when it fires, retaining zero, null and line keys', async () => {
   const job = nightly();
   assert.equal(job.reads.length, 0);
   assert.equal(job.syncs.length, 0);
@@ -174,14 +174,14 @@ test('a nightly export failure is logged and does not prevent scheduling the nex
 });
 
 for (const [now, nextRun, workDate] of [
-  ['2026-10-28T19:59:59Z', '2026-10-28T20:00:00Z', '2026-10-28'],
-  ['2026-10-28T20:00:00Z', '2026-10-29T20:00:00Z', '2026-10-29'],
-  ['2026-10-28T20:01:00Z', '2026-10-29T20:00:00Z', '2026-10-29'],
-  ['2026-10-28T21:30:00Z', '2026-10-29T20:00:00Z', '2026-10-29'],
-  ['2026-10-31T22:00:00Z', '2026-11-01T20:00:00Z', '2026-11-01'],
-  ['2026-12-31T21:30:00Z', '2027-01-01T20:00:00Z', '2027-01-01'],
+  ['2026-10-28T20:39:59Z', '2026-10-28T20:40:00Z', '2026-10-28'],
+  ['2026-10-28T20:40:00Z', '2026-10-29T20:40:00Z', '2026-10-29'],
+  ['2026-10-28T20:41:00Z', '2026-10-29T20:40:00Z', '2026-10-29'],
+  ['2026-10-28T21:30:00Z', '2026-10-29T20:40:00Z', '2026-10-29'],
+  ['2026-10-31T22:00:00Z', '2026-11-01T20:40:00Z', '2026-11-01'],
+  ['2026-12-31T21:30:00Z', '2027-01-01T20:40:00Z', '2027-01-01'],
 ]) {
-  test(`23:00 Moscow schedule from ${now} uses correct work date`, async () => {
+  test(`23:40 Moscow schedule from ${now} uses correct work date`, async () => {
     const job = nightly({ now });
     assert.equal(job.timers[0].delay, Date.parse(nextRun) - Date.parse(now));
     await job.run();

@@ -149,11 +149,11 @@ function scheduleNoonTransferSync() {
   console.log(`[noon-transfer] Следующий запуск в 15:00 МСК (${next.toISOString()}, через ${Math.round(delay / 60000)} мин)`);
 }
 
-// Выгрузка фактов текущего дня в первый файл ВХ в 23:00 МСК (20:00 UTC).
+// Выгрузка фактов текущего дня в первый файл ВХ в 23:40 МСК (20:40 UTC).
 function scheduleNightlySync() {
   const now = new Date();
   const moscowToday = new Date(now.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
-  const next = new Date(`${moscowToday}T20:00:00.000Z`);
+  const next = new Date(`${moscowToday}T20:40:00.000Z`);
   if (next <= now) next.setUTCDate(next.getUTCDate() + 1);
   const delay = next - now;
   setTimeout(async () => {
@@ -182,7 +182,7 @@ function scheduleNightlySync() {
     }
     scheduleNightlySync(); // планируем следующую ночь
   }, delay);
-  console.log(`[nightly-sync] Следующий запуск в 23:00 МСК (${next.toISOString()}, через ${Math.round(delay/60000)} мин)`);
+  console.log(`[nightly-sync] Следующий запуск в 23:40 МСК (${next.toISOString()}, через ${Math.round(delay/60000)} мин)`);
 }
 
 initDb()
