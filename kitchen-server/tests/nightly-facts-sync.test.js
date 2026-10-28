@@ -87,8 +87,8 @@ test('explicit DH save exports Control facts without triggering the nightly prod
   }]);
 });
 
-function nightly({ hasShift = true, fail = false } = {}) {
-  let clock = new Date('2026-10-06T12:00:00Z').getTime();
+function nightly({ hasShift = true, fail = false, now = '2026-10-06T12:00:00Z' } = {}) {
+  let clock = new Date(now).getTime();
   let facts = [];
   const timers = [];
   const reads = [];
@@ -97,6 +97,8 @@ function nightly({ hasShift = true, fail = false } = {}) {
   class ClockDate extends Date {
     constructor(...args) { super(...(args.length ? args : [clock])); }
     static now() { return clock; }
+    setHours() { throw new Error('Schedule must not depend on server-local time'); }
+    setDate() { throw new Error('Schedule must not depend on server-local time'); }
   }
   const context = {
     Date: ClockDate,
@@ -122,20 +124,20 @@ function nightly({ hasShift = true, fail = false } = {}) {
   return {
     timers, reads, syncs, errors,
     setFacts: rows => { facts = rows; },
-    run: async () => {
+    run: async (lateBy = 0) => {
       const timer = timers.shift();
-      const expected = new Date(clock);
-      expected.setHours(23, 50, 0, 0);
-      if (expected.getTime() <= clock) expected.setDate(expected.getDate() + 1);
-      assert.equal(timer.delay, expected.getTime() - clock, 'Keep the existing server-local 23:50 schedule');
-      clock += timer.delay;
+      const moscowDay = new Date(clock + 3 * 3600000).toISOString().slice(0, 10);
+      const expected = new Date(`${moscowDay}T20:00:00Z`);
+      if (expected.getTime() <= clock) expected.setUTCDate(expected.getUTCDate() + 1);
+      assert.equal(timer.delay, expected.getTime() - clock, 'Run at 23:00 Moscow regardless of server timezone');
+      clock += timer.delay + lateBy;
       await timer.callback();
-      return new Date(clock).toISOString().slice(0, 10);
+      return expected.toISOString().slice(0, 10);
     },
   };
 }
 
-test('the 23:50 job reads the latest persisted facts only when it fires, retaining zero, null and line keys', async () => {
+test('the 23:00 Moscow job reads the latest persisted facts only when it fires, retaining zero, null and line keys', async () => {
   const job = nightly();
   assert.equal(job.reads.length, 0);
   assert.equal(job.syncs.length, 0);
@@ -169,4 +171,26 @@ test('a nightly export failure is logged and does not prevent scheduling the nex
   assert.equal(job.syncs.length, 1);
   assert.equal(job.errors.length, 1);
   assert.equal(job.timers.length, 1);
+});
+
+for (const [now, nextRun, workDate] of [
+  ['2026-10-28T19:59:59Z', '2026-10-28T20:00:00Z', '2026-10-28'],
+  ['2026-10-28T20:00:00Z', '2026-10-29T20:00:00Z', '2026-10-29'],
+  ['2026-10-28T20:01:00Z', '2026-10-29T20:00:00Z', '2026-10-29'],
+  ['2026-10-28T21:30:00Z', '2026-10-29T20:00:00Z', '2026-10-29'],
+  ['2026-10-31T22:00:00Z', '2026-11-01T20:00:00Z', '2026-11-01'],
+  ['2026-12-31T21:30:00Z', '2027-01-01T20:00:00Z', '2027-01-01'],
+]) {
+  test(`23:00 Moscow schedule from ${now} uses correct work date`, async () => {
+    const job = nightly({ now });
+    assert.equal(job.timers[0].delay, Date.parse(nextRun) - Date.parse(now));
+    await job.run();
+    assert.equal(job.syncs[0].date, workDate);
+  });
+}
+
+test('a callback delayed past Moscow and UTC midnight still exports the intended work date', async () => {
+  const job = nightly({ now: '2026-10-28T19:00:00Z' });
+  await job.run(5 * 3600000);
+  assert.equal(job.syncs[0].date, '2026-10-28');
 });

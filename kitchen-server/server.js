@@ -149,15 +149,16 @@ function scheduleNoonTransferSync() {
   console.log(`[noon-transfer] Следующий запуск в 15:00 МСК (${next.toISOString()}, через ${Math.round(delay / 60000)} мин)`);
 }
 
-// Ночная синхронизация фактов в Google Sheets в 23:50
+// Выгрузка фактов текущего дня в первый файл ВХ в 23:00 МСК (20:00 UTC).
 function scheduleNightlySync() {
   const now = new Date();
-  const next = new Date(now);
-  next.setHours(23, 50, 0, 0);
-  if (next <= now) next.setDate(next.getDate() + 1);
+  const moscowToday = new Date(now.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const next = new Date(`${moscowToday}T20:00:00.000Z`);
+  if (next <= now) next.setUTCDate(next.getUTCDate() + 1);
   const delay = next - now;
   setTimeout(async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    // Use the scheduled Moscow work day, even if the callback runs late.
+    const today = new Date(next.getTime() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
     console.log(`[nightly-sync] Запуск синхронизации фактов за ${today}`);
     try {
       const { syncFactsToSheet } = require('./routes/shifts');
@@ -181,7 +182,7 @@ function scheduleNightlySync() {
     }
     scheduleNightlySync(); // планируем следующую ночь
   }, delay);
-  console.log(`[nightly-sync] Следующий запуск в 23:50 (через ${Math.round(delay/60000)} мин)`);
+  console.log(`[nightly-sync] Следующий запуск в 23:00 МСК (${next.toISOString()}, через ${Math.round(delay/60000)} мин)`);
 }
 
 initDb()

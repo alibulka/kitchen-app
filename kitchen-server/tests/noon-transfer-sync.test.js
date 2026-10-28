@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
 const start = source.indexOf('function scheduleNoonTransferSync()');
-const end = source.indexOf('\n// Ночная синхронизация', start);
+const end = source.indexOf('\nfunction scheduleNightlySync()', start);
 assert.ok(start >= 0 && end > start);
 const scheduler = source.slice(start, end);
 
