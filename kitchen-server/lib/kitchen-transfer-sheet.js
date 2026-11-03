@@ -5,14 +5,15 @@
 const { getAccessToken, findFirstEmptyRowInColA, writeCellsToSheet, sheetRowKey } = require('./sheets-utils');
 const { pool } = require('../db');
 const { kitchenDistributionRows, retiredExcessRows } = require('./kitchen-distribution-rows');
+const { prepareKitchenReportRows } = require('./kitchen-report-identities');
 
 const SHEET_NAME = 'Передача с кухни на СКЛАД';
 const SHEET_ROW_KEY = sheetRowKey(SHEET_NAME);
 
 function buildCells(r, rowNum) {
   return [
-    { col: 'A', value: String(r.id) },
-    { col: 'B', value: r.name },
+    { col: 'A', value: String(r.reportId ?? r.id) },
+    { col: 'B', value: r.reportName ?? r.name },
     { col: 'D', value: r.date },
     { col: 'E', value: r.date ? `=D${rowNum}+180` : '' },
     { col: 'G', value: r.qty },
@@ -32,9 +33,10 @@ async function appendToKitchenTransfer(items, date) {
   if (rawRows.length === 0) return { ok: true, appended: 0, updated: 0 };
 
   const token = await getAccessToken();
+  const reportRows = await prepareKitchenReportRows(rawRows, token);
   let appended = 0, updated = 0;
 
-  for (const r of rawRows) {
+  for (const r of reportRows) {
     const retired = await retiredExcessRows(pool, date, r, SHEET_ROW_KEY, 'G');
     const { rows: existing } = await pool.query(
       'SELECT row_num FROM shift_dh_sheet_rows WHERE shift_date=$1 AND item_id=$2 AND is_excess=$3 AND sheet_name=$4',

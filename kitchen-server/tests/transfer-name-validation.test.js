@@ -16,6 +16,7 @@ function setup() {
   const context = {
     module: { exports: {} },
     require: name => name === './sheets-utils' ? utils :
+      name === './kitchen-report-identities' ? { prepareKitchenReportRows: async rows => rows } :
       name === './kitchen-distribution-rows' ? require('../lib/kitchen-distribution-rows') :
         { pool: { query: async () => ({ rows: [] }) } },
   };

@@ -38,6 +38,7 @@ function setup(file, method, column) {
   };
   const context = { module: { exports: {} }, require: name => {
     if (name === './sheets-utils') return utils;
+    if (name === './kitchen-report-identities') return { prepareKitchenReportRows: async rows => rows };
     if (name === '../db') return { pool };
     if (name === './kitchen-distribution-rows') return require('../lib/kitchen-distribution-rows');
     throw new Error(`Unexpected dependency: ${name}`);
