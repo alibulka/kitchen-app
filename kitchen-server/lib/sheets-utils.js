@@ -81,7 +81,7 @@ async function findFirstEmptyRowInColA(token, sheetName, headerRows = 2) {
  * rows: [{rowNum, cells: [{col: 'A', value: '...'}, ...]}]
  * Не затрагивает другие колонки.
  */
-async function writeCellsToSheet(token, sheetName, rows) {
+async function writeCellsToSheet(token, sheetName, rows, { preserveFormulas = false } = {}) {
   if (rows.length === 0) return;
   const data = [];
   for (const row of rows) {
@@ -92,16 +92,39 @@ async function writeCellsToSheet(token, sheetName, rows) {
       });
     }
   }
+  if (!data.length) return;
+  let writableData = data;
+  if (preserveFormulas) {
+    // Read formulas, not their calculated values (including formulas returning "").
+    // Check every target cell before sending any updates, including retired rows.
+    const ranges = data.map(cell => `ranges=${encodeURIComponent(cell.range)}`).join('&');
+    const response = await fetchWithTimeout(
+      `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchGet?valueRenderOption=FORMULA&${ranges}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    const current = await response.json();
+    if (!response.ok || current.error) {
+      throw new Error(current.error?.message || `Не удалось проверить формулы на листе «${sheetName}»: HTTP ${response.status}`);
+    }
+    if (!Array.isArray(current.valueRanges) || current.valueRanges.length !== data.length) {
+      throw new Error(`Неполный ответ при проверке формул на листе «${sheetName}»; запись отменена`);
+    }
+    writableData = data.filter((_cell, index) => {
+      const value = current.valueRanges[index].values?.[0]?.[0];
+      return !(typeof value === 'string' && value.startsWith('='));
+    });
+    if (!writableData.length) return;
+  }
   const r = await fetchWithTimeout(
     `https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}/values:batchUpdate`,
     {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data }),
+      body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: writableData }),
     }
   );
   const result = await r.json();
-  if (result.error) throw new Error(result.error.message);
+  if (!r.ok || result.error) throw new Error(result.error?.message || `Ошибка записи листа «${sheetName}»: HTTP ${r.status}`);
   return result;
 }
 

@@ -48,13 +48,13 @@ async function appendToKitchenTransfer(items, date) {
       await writeCellsToSheet(token, SHEET_NAME, [
         { rowNum, cells: buildCells(r, rowNum) },
         ...retired.filter(old => old.rowNum !== rowNum),
-      ]);
+      ], { preserveFormulas: true });
       updated++;
     } else {
       const rowNum = await findFirstEmptyRowInColA(token, SHEET_NAME);
       await writeCellsToSheet(token, SHEET_NAME, [
         { rowNum, cells: buildCells(r, rowNum) }, ...retired,
-      ]);
+      ], { preserveFormulas: true });
       await pool.query(
         `INSERT INTO shift_dh_sheet_rows(shift_date, item_id, is_excess, sheet_name, row_num)
          VALUES($1,$2,$3,$4,$5) ON CONFLICT(shift_date,item_id,is_excess,sheet_name) DO UPDATE SET row_num=$5`,
