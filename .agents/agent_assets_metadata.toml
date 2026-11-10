@@ -14,3 +14,31 @@ mtime_ms = 1792151660453
 storage_uri = "gcs://replit-rams-assets-riker/rams/assets/repl:ceec1315-8945-44ea-b405-4653681e5cda/86f6c2dd-4575-49b5-8399-59e40ee703b5/0c00bc5e-7459-4c57-8198-c871e10c319d"
 storage_version_token = "1792151692586253"
 content_type = "text/csv"
+
+[[outputs]]
+id = "FNvnJWBevBAc8TRPEMfMo"
+uri = "file://generated-artifacts/techcards-2026-11-10/%D0%A2%D0%B5%D1%85-%D0%BA%D0%B0%D1%80%D1%82%D0%B0%2011.11.2026%20%E2%80%94%20%D0%B2%D0%BE%D1%81%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D0%BB%D0%B5%D0%BD%D0%BE.xlsx"
+type = "table"
+title = "Техкарта ЕЕ на 11.11.2026"
+description = "Восстановлена из продовой базы. Загрузка 10.11 в 08:31 МСК. Позиции, фасовка, подзаготовки и ингредиенты; без исходных формул и оформления."
+logical_id = "c55725b1-c5a4-4168-be09-efdb1fcc74d0"
+content_hash = "sha256:a0ea16ae3da1f4ba448ccdeb7fe701ac780945f9abea2f9e8ba9c598cb7ce7a9"
+size = 149130
+mtime_ms = 1794348969561
+storage_uri = "gcs://replit-rams-assets-riker/rams/assets/repl:ceec1315-8945-44ea-b405-4653681e5cda/c55725b1-c5a4-4168-be09-efdb1fcc74d0/cf70139d-1b40-4f54-8456-a47128b33ccd"
+storage_version_token = "1794348976136966"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "H14XEb63vWaK2XQLka-4u"
+uri = "file://generated-artifacts/techcards-2026-11-10/%D0%A2%D0%B5%D1%85-%D0%BA%D0%B0%D1%80%D1%82%D0%B0%2011.11.2026%20%D0%A3%D0%94%20%E2%80%94%20%D0%B2%D0%BE%D1%81%D1%81%D1%82%D0%B0%D0%BD%D0%BE%D0%B2%D0%BB%D0%B5%D0%BD%D0%BE.xlsx"
+type = "table"
+title = "Техкарта УД на 11.11.2026"
+description = "Восстановлена из продовой базы. Загрузка 10.11 в 08:31 МСК. Позиции, фасовка, подзаготовки и ингредиенты; без исходных формул и оформления."
+logical_id = "efe0bc3c-a0df-44d5-a5a4-bb7f09da3717"
+content_hash = "sha256:7e18e929dcbd7301be70dcb5738e1dc8fea27e898748cf4ec75acfe477230ccc"
+size = 53374
+mtime_ms = 1794348969973
+storage_uri = "gcs://replit-rams-assets-riker/rams/assets/repl:ceec1315-8945-44ea-b405-4653681e5cda/efe0bc3c-a0df-44d5-a5a4-bb7f09da3717/00e4026e-3519-4e43-b87e-b0b8f7bf4e3d"
+storage_version_token = "1794348977049178"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

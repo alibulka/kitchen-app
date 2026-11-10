@@ -4,6 +4,7 @@ kitchen-server/kitchen.db
 kitchen-server/kitchen.db-shm
 kitchen-server/kitchen.db-wal
 node_modules/
+/generated-artifacts/
 *.db
 *.db-shm
 *.db-wal
