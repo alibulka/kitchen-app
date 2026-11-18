@@ -117,15 +117,19 @@ function scheduleNoonTransferSync() {
           // Получаем названия позиций
           const { rows: shiftRow } = await pool.query('SELECT extra_json FROM shifts WHERE date=$1', [date]);
           const nameMap = {};
+          let sourceRows = null;
           if (shiftRow.length > 0) {
             // Добавляем ручные позиции
             try {
               const extra = JSON.parse(shiftRow[0].extra_json || '{}');
+              if (Array.isArray(extra.dhDistributionRows)) sourceRows = extra.dhDistributionRows;
               (extra.manualDhItems || []).forEach(m => {
                 const id = String(m.id || m.uid);
                 if (m.name) nameMap[id] = m.name;
               });
-            } catch {}
+            } catch {
+              throw new Error('Не удалось прочитать сохранённые даты наклеек; передача не записана');
+            }
           }
           const items = storageRows.map(r => ({
             item_id: r.item_id,
@@ -135,7 +139,7 @@ function scheduleNoonTransferSync() {
             to_kitchen_excess: r.to_kitchen_excess,
             label_date_excess: r.label_date_excess,
           }));
-          const res = await appendToKitchenTransfer(items, date);
+          const res = await appendToKitchenTransfer(sourceRows || items, date, {sourceMode:!!sourceRows});
           console.log(`[noon-transfer] Завершено: appended=${res.appended}, updated=${res.updated}`);
         } else {
           console.log(`[noon-transfer] Нет данных распределения за ${date}`);

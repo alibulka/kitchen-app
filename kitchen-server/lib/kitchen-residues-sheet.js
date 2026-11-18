@@ -4,7 +4,7 @@
  */
 const { getAccessToken, findFirstEmptyRowInColA, writeCellsToSheet, sheetRowKey } = require('./sheets-utils');
 const { pool } = require('../db');
-const { kitchenDistributionRows, retiredExcessRows } = require('./kitchen-distribution-rows');
+const { kitchenDistributionRows, retiredExcessRows, writeSourceLabelRows } = require('./kitchen-distribution-rows');
 const { prepareKitchenReportRows } = require('./kitchen-report-identities');
 
 const SHEET_NAME = 'Остатки кухни ';
@@ -21,7 +21,12 @@ function buildCells(r, rowNum) {
   ];
 }
 
-async function appendToKitchenResidues(items, date) {
+async function appendToKitchenResidues(items, date, {sourceMode = false} = {}) {
+  if (sourceMode || items.some(item=>item.row_key)) return writeSourceLabelRows({
+    items, date, pool, sheetName:SHEET_NAME, sheetKey:SHEET_ROW_KEY,
+    quantityColumn:'F', buildCells, getAccessToken, prepareKitchenReportRows,
+    findFirstEmptyRowInColA, writeCellsToSheet,
+  });
   const rawRows = kitchenDistributionRows(items);
   if (rawRows.length === 0) return { ok: true, appended: 0, updated: 0 };
 

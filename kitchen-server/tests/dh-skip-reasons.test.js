@@ -137,3 +137,12 @@ test('only current item/packing-line keys are aggregated, with exact item IDs', 
     18874: ['Не успели'],
   });
 });
+
+test('distribution reports a residues export failure even if the control sheet succeeded',async()=>{
+  const {tree,state}=render('distribution',{reply:{
+    sheetSync:{written:1},residuesSync:{status:'error',message:'Google unavailable'},
+  }});
+  const save=nodes(tree).find(n=>n.type==='button'&&text(n)==='Сохранить');
+  await save.props.onClick();
+  assert.match(state[7],/^sheet-error:Ошибка записи в «Остатки кухни»: Google unavailable$/);
+});

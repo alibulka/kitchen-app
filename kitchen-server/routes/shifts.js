@@ -660,10 +660,11 @@ router.post('/:date/dh-storage', async (req, res) => {
 
     // Запись в "Остатки кухни "
     let residuesSync = null;
-    if (appendToKitchenResidues && process.env.GOOGLE_CREDENTIALS_JSON && needsSheetWrite.length > 0) {
+    const residueItems = sourceRows || needsSheetWrite;
+    if (appendToKitchenResidues && process.env.GOOGLE_CREDENTIALS_JSON && (sourceRows || residueItems.length > 0)) {
       console.log('[residues] начало записи, items=', needsSheetWrite.length);
       try {
-        residuesSync = await appendToKitchenResidues(needsSheetWrite, date);
+        residuesSync = await appendToKitchenResidues(residueItems, date, {sourceMode:!!sourceRows});
         console.log('[residues] завершено:', JSON.stringify(residuesSync));
       } catch (e) {
         console.error('[kitchen-residues-sheet] Ошибка:', e.message);

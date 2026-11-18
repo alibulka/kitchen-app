@@ -1,4 +1,4 @@
-// Keep plan/carry inputs independently while legacy Sheets exports stay item-based.
+// Keep plan/carry inputs independently; the control sheet still uses item totals.
 function validateSourceRows(sourceRows, items) {
   if (!Array.isArray(sourceRows)) throw new Error('sourceRows must be an array');
   const seen = new Set();
@@ -14,6 +14,14 @@ function validateSourceRows(sourceRows, items) {
     }
     for (const field of ['to_kitchen', 'to_kitchen_excess', 'total_fact']) {
       if (!Number.isFinite(row[field]) || row[field] < 0) throw new Error('Invalid source quantity');
+    }
+    for (const field of ['label_date', 'label_date_excess']) {
+      const value = row[field];
+      if (value == null || value === '') continue;
+      if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+          !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0,10) !== value) {
+        throw new Error('Invalid label date');
+      }
     }
     if (row.total_fact !== row.to_kitchen + row.to_kitchen_excess) throw new Error('Invalid source total');
     if (!Number.isInteger(row.line_idx) || row.line_idx < 0) throw new Error('Invalid packing line');

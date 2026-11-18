@@ -10533,7 +10533,9 @@ function DXDistributionTab({dateKey}) {
           return {...prev, shift:{...prev.shift, facts}, factTotals:calcFactTotals(facts)};
         });
 
-        if (resp.sheetSync?.status === 'error') {
+        if (resp.residuesSync?.status === 'error') {
+          setSaveStatus('sheet-error:Ошибка записи в «Остатки кухни»: '+resp.residuesSync.message);
+        } else if (resp.sheetSync?.status === 'error') {
           setSaveStatus('sheet-error:' + resp.sheetSync.message);
         } else if (resp.sheetSync?.written === 0) {
           setSaveStatus('sheet-warn:' + (resp.sheetSync.message || 'Дата не найдена в таблице'));

@@ -112,6 +112,34 @@ test('noon export resolves EE and UD names from items, and preserves manual name
   assert.equal(exported[1].to_kitchen_excess, 4);
 });
 
+test('deferred transfer uses the latest source rows, preserving separate label dates',async()=>{
+  const timers=[], exports=[];
+  let sources=[
+    {row_key:'12',item_id:12,name:'ДХ Соус',to_kitchen:20,label_date:'2026-11-18'},
+    {row_key:'carry-12',item_id:12,name:'ДХ Соус',to_kitchen:40,label_date:'2026-11-17'},
+  ];
+  const context={
+    Date:class extends Date {constructor(...args){super(...(args.length?args:['2026-11-19T11:00:00Z']));}},
+    process:{env:{DH_NOON_TRANSFER_SYNC_ENABLED:'true',GOOGLE_CREDENTIALS_JSON:'test-only'}},
+    console:{log(){},error(message,error){throw new Error(error);}},
+    setTimeout:(callback,delay)=>timers.push({callback,delay}),
+    pool:{query:async sql=>{
+      if(sql.includes('FROM shift_dh_storage')) return {rows:[{item_id:12,name:'ДХ Соус',to_kitchen:60,label_date:'2026-11-18'}]};
+      if(sql.includes('SELECT extra_json')) return {rows:[{extra_json:JSON.stringify({dhDistributionRows:sources})}]};
+      return {rows:[]};
+    }},
+    appendToKitchenTransfer:async(items,date,options)=>{exports.push({items,date,options});return {appended:2,updated:0};},
+  };
+  vm.createContext(context);
+  vm.runInContext(scheduler,context);
+  context.scheduleNoonTransferSync();
+  sources[1].to_kitchen=30;
+  await timers[0].callback();
+  assert.equal(exports[0].date,'2026-11-18');
+  assert.deepEqual(JSON.parse(JSON.stringify(exports[0].items)),sources);
+  assert.equal(exports[0].options.sourceMode,true);
+});
+
 test('every subsequent day runs at 15:00 Moscow and reads the latest saved distribution at execution', async () => {
   let now = '2026-10-17T11:00:00Z';
   let savedQty = 10;

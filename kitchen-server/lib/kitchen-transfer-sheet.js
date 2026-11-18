@@ -4,7 +4,7 @@
  */
 const { getAccessToken, findFirstEmptyRowInColA, writeCellsToSheet, sheetRowKey } = require('./sheets-utils');
 const { pool } = require('../db');
-const { kitchenDistributionRows, retiredExcessRows } = require('./kitchen-distribution-rows');
+const { kitchenDistributionRows, retiredExcessRows, writeSourceLabelRows } = require('./kitchen-distribution-rows');
 const { prepareKitchenReportRows } = require('./kitchen-report-identities');
 
 const SHEET_NAME = 'Передача с кухни на СКЛАД';
@@ -20,7 +20,7 @@ function buildCells(r, rowNum) {
   ];
 }
 
-async function appendToKitchenTransfer(items, date) {
+async function appendToKitchenTransfer(items, date, {sourceMode = false} = {}) {
   for (const it of items) {
     if ((it.to_kitchen || 0) > 0 || (it.to_kitchen_excess || 0) > 0) {
       // Не подменяем отсутствующее название ID и проверяем всю пачку до записи.
@@ -29,6 +29,11 @@ async function appendToKitchenTransfer(items, date) {
       }
     }
   }
+  if (sourceMode || items.some(item=>item.row_key)) return writeSourceLabelRows({
+    items, date, pool, sheetName:SHEET_NAME, sheetKey:SHEET_ROW_KEY,
+    quantityColumn:'G', buildCells, getAccessToken, prepareKitchenReportRows,
+    findFirstEmptyRowInColA, writeCellsToSheet,
+  });
   const rawRows = kitchenDistributionRows(items);
   if (rawRows.length === 0) return { ok: true, appended: 0, updated: 0 };
 
