@@ -10,7 +10,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
 const previous = [{key:'dairy',items:[{id:12,name:'ДХ Масло'}, {id:13,name:'Обычное масло'}]}];
 const carry = (overrides = {}) => ({
   stationKey:'dairy',itemId:'12',itemName:'ДХ Масло',lineIdx:2,
-  status:'partial',skipReason:'no_material',planQty:100,yesterdayFact:30,...overrides,
+  status:'partial',skipReason:'no_material',planQty:100,yesterdayFact:30,
+  sourceDate:'2026-11-11',originDate:'2026-11-11',...overrides,
 });
 function context(extra = {}) {
   return vm.createContext({
@@ -108,9 +109,9 @@ test('both tabs load previous techcards and use the same carryover builder', asy
   assert.equal((html.match(/const dhItems = await getDHItemsForShift\(catalog, sh\)/g)||[]).length,2);
 });
 
-function render(tab, carryOnly = false, inputs = {}) {
+function render(tab, carryOnly = false, inputs = {}, carryOverrides = {}) {
   const ctx = helpersContext();
-  const dhItems = ctx.getDHItems(carryOnly ? [] : previous,{12:[{qty:20}]},[carry()]);
+  const dhItems = ctx.getDHItems(carryOnly ? [] : previous,{12:[{qty:20}]},[carry(carryOverrides)]);
   const shift = {facts:{'dairy-12-pl-0':20,'prev-dairy-12-pl-2':50},manualDhItems:[]};
   const shiftData = {shift,dhItems,factTotals:ctx.calcFactTotals(shift.facts)};
   const state = tab === 'facts'
@@ -137,6 +138,16 @@ function render(tab, carryOnly = false, inputs = {}) {
   return {tree,requests,shift,state,rerender};
 }
 for (const tab of ['facts','distribution']) {
+  test(`${tab}: repeat carry hint shows latest source date and remaining debt, plus original shift`,()=>{
+    const {tree}=render(tab,false,{},{
+      planQty:20,yesterdayFact:10,sourceDate:'2026-11-17',originDate:'2026-11-16',
+    });
+    const row=nodes(tree).find(n=>n.type==='tr' && n.props.key==='carry-12');
+    assert.match(text(row),/Перенос со смены 17\.11\.2026: 10 уп/);
+    assert.match(text(row),/Было 20 уп, выполнено 10 уп/);
+    assert.match(text(row),/Исходная смена 16\.11\.2026/);
+    assert.doesNotMatch(text(row),/из прошлой смены/);
+  });
   test(`${tab}: editing plan and carry separately survives repeated saves`,async()=>{
     const {tree,requests,rerender,state} = render(tab,false,{'12':'7','carry-12':'9'});
     const save = tree => nodes(tree).find(n=>n.type==='button' && text(n)===(tab==='facts'?'Сохранить факт':'Сохранить'));
@@ -155,14 +166,14 @@ for (const tab of ['facts','distribution']) {
   test(`${tab}: carry absent from today’s techcard remains visible and exports its fact`,async()=>{
     const {tree,requests} = render(tab,true);
     assert.match(text(tree),/ДХ Масло/);
-    assert.match(text(tree),/Перенос из прошлой смены: 70 уп/);
+    assert.match(text(tree),/Перенос со смены 11\.11\.2026: 70 уп/);
     const save = nodes(tree).find(n=>n.type==='button' && text(n)===(tab==='facts'?'Сохранить факт':'Сохранить'));
     await save.props.onClick();
     assert.equal(tab==='facts' ? requests[0].dhFacts[0].fact : requests[0].items[0].total_fact,50);
   });
   test(`${tab}: separate yellow carry row preserves source facts and exports one item total`,async()=>{
     const {tree,requests,shift} = render(tab);
-    assert.match(text(tree),/Перенос из прошлой смены: 70 уп/);
+    assert.match(text(tree),/Перенос со смены 11\.11\.2026: 70 уп/);
     assert.match(text(tree),/Нет сырья/);
     const row = nodes(tree).find(n=>n.type==='tr' && String(n.props.key)==='12');
     assert.ok(row);
@@ -187,3 +198,14 @@ for (const tab of ['facts','distribution']) {
     }
   });
 }
+
+test('same item with both a new yesterday shortage and an older debt is not deduplicated away',()=>{
+  const ctx=helpersContext();
+  const rows=ctx.getDHItems([],{},[
+    carry({sourceStationKey:'dairy',planQty:30,yesterdayFact:10}),
+    carry({sourceStationKey:'prev-dairy',planQty:20,yesterdayFact:10}),
+  ]);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].plan,30);
+  assert.equal(rows[0].carryDetails.length,2);
+});

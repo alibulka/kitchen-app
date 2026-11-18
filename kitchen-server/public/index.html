@@ -9864,7 +9864,7 @@ function getDHItems(catalog, itemPackLines, prevSkips = [], previousCatalog = []
   prevSkips.forEach(p => {
     // Сервер присылает и выполненные вчера строки той же заготовки.
     if (p.status !== 'skipped' && p.status !== 'partial') return;
-    const key = p.stationKey+'|'+p.itemId+'|'+p.lineIdx;
+    const key = (p.sourceStationKey || p.stationKey)+'|'+p.itemId+'|'+p.lineIdx;
     if (carriedLines.has(key)) return;
     carriedLines.add(key);
     const previousItem = previousItems.get(p.stationKey+'|'+p.itemId);
@@ -9889,6 +9889,9 @@ function getDHItems(catalog, itemPackLines, prevSkips = [], previousCatalog = []
     row.carryReasons = row.carryReasons || [];
     const label = {no_material:'Нет сырья', no_time:'Не успели'}[p.skipReason];
     if (label && !row.carryReasons.includes(label)) row.carryReasons.push(label);
+    row.carryDetails = row.carryDetails || [];
+    row.carryDetails.push({sourceDate:p.sourceDate, originDate:p.originDate,
+      plan:Number(originalPlan) || 0, fact:Number(p.yesterdayFact) || 0, remaining, reason:label});
   });
   return result;
 }
@@ -9951,6 +9954,19 @@ function setDHFactTotal(facts, row, total) {
 
 function renderDHCarryover(row) {
   if (!row?.hasCarryover) return null;
+  const dateLabel = date => /^\d{4}-\d{2}-\d{2}$/.test(date || '')
+    ? date.split('-').reverse().join('.') : null;
+  if (row.carryDetails?.length) return e('div', {
+    style:{marginTop:4,fontSize:12,fontWeight:600,color:'#854d0e'},
+  }, row.carryDetails.map((detail, index) => {
+    const source = dateLabel(detail.sourceDate);
+    const origin = dateLabel(detail.originDate);
+    return e('div', {key:index},
+      (source ? 'Перенос со смены '+source : 'Перенос из прошлой смены')+': '+detail.remaining+' уп',
+      ' · Было '+detail.plan+' уп, выполнено '+detail.fact+' уп',
+      origin && origin !== source ? ' · Исходная смена '+origin : '',
+      detail.reason ? ' · '+detail.reason : '');
+  }));
   return e('div', {style:{marginTop:4,fontSize:12,fontWeight:600,color:'#854d0e'}},
     'Перенос из прошлой смены: '+row.carryPlan+' уп',
     row.carryReasons?.length ? ' · '+row.carryReasons.join('; ') : '');
@@ -10436,7 +10452,8 @@ function DXDistributionTab({dateKey}) {
       seen.add(item.id);
       rows.push({ id: item.id, rowKey:dhRowKey(d), lineIdx:d.lineIdx,
         name: item.name, plan: plan || 0, fact: dhRowFact(shiftData.shift.facts, d), stationKey,
-        hasCarryover:d.hasCarryover, carryPlan:d.carryPlan, carryReasons:d.carryReasons, isManual: false });
+        hasCarryover:d.hasCarryover, carryPlan:d.carryPlan, carryReasons:d.carryReasons,
+        carryDetails:d.carryDetails, isManual: false });
     });
     manualItems.forEach(it => {
       if (seen.has(it.id || it.uid)) return;

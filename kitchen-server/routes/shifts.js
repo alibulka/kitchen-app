@@ -3,6 +3,7 @@ const router = express.Router();
 const { pool } = require('../db');
 const { sheetRowKey } = require('../lib/sheets-utils');
 const { validateSourceRows, saveSourceRows } = require('../lib/dh-distribution-sources');
+const { createCarryPlanResolver } = require('../lib/carry-plan');
 let writeFacts, writeFacts2;
 try { ({ writeFacts, writeFacts2 } = require('../lib/facts-sheets')); } catch {}
 let writeFactsToControlSheet;
@@ -68,7 +69,7 @@ async function buildShift(date) {
       }
     }
 
-    const [{ rows: prevAllStatusRows }, { rows: prevFactRows }] = await Promise.all([
+    const [{ rows: prevAllStatusRows }, { rows: prevFactRows }, {rows:prevOverrides}] = await Promise.all([
       pool.query(
         'SELECT station_key, item_id, done, skip_reason, skip_at FROM shift_item_status WHERE shift_date=$1',
         [prevDate]
@@ -77,7 +78,15 @@ async function buildShift(date) {
         'SELECT station_key, item_id, line_idx, value FROM shift_facts_n WHERE shift_date=$1',
         [prevDate]
       ),
+      pool.query('SELECT item_id, lines_json FROM shift_pack_lines WHERE shift_date=$1', [prevDate]),
     ]);
+    for (const row of prevOverrides) {
+      JSON.parse(row.lines_json).forEach((line, index) => {
+        const key = `${row.item_id}|${index}`;
+        planQtyMap[key] = Number(line.qty) || 0;
+        planLineMap[key] = {qty:planQtyMap[key], volume:line.volume || '', packName:line.packName || ''};
+      });
+    }
 
     // Факты вчера: stationKey|itemId|lineIdx → value
     const prevFactMap = {};
@@ -100,6 +109,13 @@ async function buildShift(date) {
       }
     }
 
+    // Повторный перенос работает с остатком, пришедшим на вчерашнюю смену.
+    const resolveCarryPlan = createCarryPlanResolver(pool);
+    for (const row of packLineRows) {
+      if (!row.stationKey.startsWith('prev-')) continue;
+      row.carryPlan = await resolveCarryPlan(prevDate, row.stationKey, row.itemId, row.lineIdx);
+    }
+
     // Находим "проблемные позиции" — те, у которых хоть одна упаковка со skip_reason
     // и при этом факт < план (или факт не указан). Если done=1 и fact >= plan — не переносим.
     const carriedKeys = new Set();
@@ -107,7 +123,7 @@ async function buildShift(date) {
       if (!r.skipReason) continue;
       if (r.done) {
         const fact = prevFactMap[`${r.stationKey}|${r.itemId}|${r.lineIdx}`] ?? null;
-        const plan = planQtyMap[`${r.itemId}|${r.lineIdx}`] ?? null;
+        const plan = r.carryPlan?.qty ?? planQtyMap[`${r.itemId}|${r.lineIdx}`] ?? null;
         if (fact !== null && plan !== null && Number(fact) >= Number(plan)) continue; // выполнено полностью
       }
       carriedKeys.add(`${r.stationKey}|${r.itemId}`);
@@ -139,19 +155,23 @@ async function buildShift(date) {
         status = r.done ? 'done' : 'pending';
       }
       const yesterdayFact = prevFactMap[`${r.stationKey}|${r.itemId}|${r.lineIdx}`] ?? null;
-      const ld = planLineMap[`${r.itemId}|${r.lineIdx}`] || {};
+      const ld = r.carryPlan || planLineMap[`${r.itemId}|${r.lineIdx}`] || {};
       prevSkips.push({
-        stationKey: r.stationKey, itemId: r.itemId, lineIdx: r.lineIdx,
+        stationKey: r.stationKey.replace(/^(?:prev-)+/, ''),
+        sourceStationKey:r.stationKey, sourceDate:prevDate,
+        originDate:r.carryPlan?.originDate || prevDate,
+        itemId: r.itemId, lineIdx: r.lineIdx,
         status, skipReason: r.skipReason, skipAt: r.skipAt, yesterdayFact,
         itemName: itemNameMap[r.itemId] || null,
-        volume: ld.volume || null, packName: ld.packName || null, planQty: ld.qty ?? null,
+        volume: ld.volume || null, packName: ld.packName || ld.pack_name || null, planQty: ld.qty ?? null,
       });
     }
 
     // Item-level переносы (позиции без pack lines)
     for (const r of itemLevelRows) {
       if (r.skipReason && !r.done) {
-        prevSkips.push({ stationKey: r.stationKey, itemId: r.itemId, lineIdx: null, status: 'skipped', skipReason: r.skipReason, skipAt: r.skipAt, yesterdayFact: null });
+        prevSkips.push({ stationKey: r.stationKey, sourceDate:prevDate, originDate:prevDate,
+          itemId: r.itemId, lineIdx: null, status: 'skipped', skipReason: r.skipReason, skipAt: r.skipAt, yesterdayFact: null });
       }
     }
   }
