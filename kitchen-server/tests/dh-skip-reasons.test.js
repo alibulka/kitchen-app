@@ -57,6 +57,16 @@ function render(tab, { reasons = {}, fact = 0, date = '2026-10-15', reply, input
   return { tree, context, shift, before, requests, state };
 }
 
+test('Fact DH shows the raw-material reminder above the date selector, without affecting distribution', () => {
+  const reminder = 'Все заготовки, которые не были выполнены по причине "Нет сырья" необходимо перенести в менедже на следующий день работ';
+  const {tree,requests} = render('facts');
+  assert.equal(tree.children[0].props.role, 'note');
+  assert.equal(text(tree.children[0]), reminder);
+  assert.match(text(tree.children[1]), /Дата работ:/);
+  assert.equal(requests.length, 0);
+  assert.ok(!text(render('distribution').tree).includes(reminder));
+});
+
 for (const tab of Object.keys(components)) {
   for (const fact of [0, 12]) {
     test(`${tab}: marked reasons appear for unmade and partially made DH (fact ${fact})`, () => {
