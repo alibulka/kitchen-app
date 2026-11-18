@@ -9837,7 +9837,7 @@ function calcFactTotals(facts) {
 
 // Вспомогательная функция: ДХ-позиции из каталога (уникальные по item.id)
 // itemPackLines — override из shift (от техкарты), может быть null
-function getDHItems(catalog, itemPackLines) {
+function getDHItems(catalog, itemPackLines, prevSkips = [], previousCatalog = [], previousPackLines = {}) {
   const seen = new Set();
   const result = [];
   (catalog || []).forEach(station => {
@@ -9853,7 +9853,92 @@ function getDHItems(catalog, itemPackLines) {
       result.push({ stationKey: station.key, item, plan });
     });
   });
+  const previousItems = new Map();
+  [...previousCatalog, ...(catalog || [])].forEach(station => {
+    (station.items || []).forEach(item => {
+      const key = station.key+'|'+item.id;
+      if (!previousItems.has(key)) previousItems.set(key, item);
+    });
+  });
+  const carriedLines = new Set();
+  prevSkips.forEach(p => {
+    // Сервер присылает и выполненные вчера строки той же заготовки.
+    if (p.status !== 'skipped' && p.status !== 'partial') return;
+    const key = p.stationKey+'|'+p.itemId+'|'+p.lineIdx;
+    if (carriedLines.has(key)) return;
+    carriedLines.add(key);
+    const previousItem = previousItems.get(p.stationKey+'|'+p.itemId);
+    const name = p.itemName || previousItem?.name || '';
+    if (!name.startsWith('ДХ')) return;
+    const oldLines = previousPackLines[p.itemId] || [];
+    const originalPlan = p.planQty ?? (p.lineIdx != null
+      ? oldLines[p.lineIdx]?.qty
+      : oldLines.reduce((sum, line) => sum + (Number(line.qty) || 0), 0));
+    const remaining = Math.max(0, (Number(originalPlan) || 0) - (Number(p.yesterdayFact) || 0));
+    let row = result.find(d => String(d.item.id) === String(p.itemId));
+    if (!row) {
+      row = { stationKey:'prev-'+p.stationKey, lineIdx:p.lineIdx ?? 0,
+        item:{id:Number(p.itemId), name}, plan:0 };
+      result.push(row);
+    }
+    row.plan += remaining;
+    row.carryPlan = (row.carryPlan || 0) + remaining;
+    row.hasCarryover = true;
+    row.carryReasons = row.carryReasons || [];
+    const label = {no_material:'Нет сырья', no_time:'Не успели'}[p.skipReason];
+    if (label && !row.carryReasons.includes(label)) row.carryReasons.push(label);
+  });
   return result;
+}
+
+async function getDHItemsForShift(catalog, shift) {
+  if (!shift.prevSkips?.length) return getDHItems(catalog, shift.itemPackLines);
+  const cards = await Promise.all([shift.prevTechcardId, shift.prevUdTechcardId].map(async id => {
+    if (!id) return null;
+    const response = await fetch(`/api/techcards/${id}`);
+    if (!response.ok) throw new Error('Не удалось загрузить техкарту переноса');
+    const data = await response.json();
+    return data.techcard || data;
+  }));
+  const previousCatalog = getCatalogForDate('prev', cards[0], cards[1]);
+  const previousPackLines = {};
+  cards.filter(Boolean).forEach(card => {
+    Object.entries(card.items || {}).forEach(([id, lines]) => {
+      // lineIdx в prevSkips соответствует исходным строкам, не объединяем индексы.
+      previousPackLines[id] = lines;
+    });
+  });
+  return getDHItems(catalog, shift.itemPackLines, shift.prevSkips, previousCatalog, previousPackLines);
+}
+
+// Правим общий факт, не стирая prev-ключи, индексы фасовки и факты других цехов.
+function setDHFactTotal(facts, row, total) {
+  const keys = Object.keys(facts).filter(key => {
+    const match = key.match(/^.+-(\d+)-pl-\d+$/);
+    return match && String(Number(match[1])) === String(row.item.id);
+  });
+  const oldTotal = keys.reduce((sum, key) => sum + (Number(facts[key]) || 0), 0);
+  let delta = Math.max(0, Number(total) || 0) - oldTotal;
+  if (!delta) return;
+  const target = `${row.stationKey}-${row.item.id}-pl-${row.lineIdx ?? 0}`;
+  if (delta > 0) {
+    facts[target] = (Number(facts[target]) || 0) + delta;
+    return;
+  }
+  const ordered = [...keys].sort((a, b) => Number(a.startsWith('prev-')) - Number(b.startsWith('prev-')));
+  for (const key of ordered) {
+    const take = Math.min(Number(facts[key]) || 0, -delta);
+    facts[key] = (Number(facts[key]) || 0) - take;
+    delta += take;
+    if (!delta) break;
+  }
+}
+
+function renderDHCarryover(row) {
+  if (!row?.hasCarryover) return null;
+  return e('div', {style:{marginTop:4,fontSize:12,color:'var(--muted)'}},
+    'Перенос из прошлой смены: '+row.carryPlan+' уп',
+    row.carryReasons?.length ? ' · '+row.carryReasons.join('; ') : '');
 }
 
 // Причины текущих заготовок, включая отдельные строки фасовки.
@@ -9899,6 +9984,7 @@ function DXFactsTab({dateKey, archiveIndex}) {
   const [suggestions, setSuggestions] = useState([]);
   const [showSugg, setShowSugg] = useState(false);
   const [allDbItems, setAllDbItems] = useState([]);
+  const [loadError, setLoadError] = useState('');
 
   // Восстанавливаем вручную добавленные позиции при первой загрузке данных смены
   const manualLoadedRef = React.useRef(false);
@@ -9943,6 +10029,7 @@ function DXFactsTab({dateKey, archiveIndex}) {
     setFactInputs({});
     setSaveStatus('');
     setManualItems([]);
+    setLoadError('');
     (async () => {
       try {
         const sr = await fetch(`/api/shifts/${selDate}`);
@@ -9960,13 +10047,16 @@ function DXFactsTab({dateKey, archiveIndex}) {
           if (tr.ok) { const td = await tr.json(); udTc = td.techcard || td; }
         }
         const catalog = getCatalogForDate(selDate, eeTc, udTc);
-        const dhItems = getDHItems(catalog, sh.itemPackLines);
+        const dhItems = await getDHItemsForShift(catalog, sh);
         setShiftData({ shift: sh, dhItems });
         // Загружаем ранее сохранённые ручные заготовки
         if (sh.manualDhItems?.length) {
           setManualItems(sh.manualDhItems.map((it, i) => ({...it, uid: it.uid || String(Date.now()+i)})));
         }
-      } catch {}
+      } catch (error) {
+        setShiftData(null);
+        setLoadError('Не удалось загрузить список ДХ и переносы: '+error.message);
+      }
       setLoading(false);
     })();
   }, [selDate]);
@@ -10039,19 +10129,14 @@ function DXFactsTab({dateKey, archiveIndex}) {
     if (!shiftData) return;
     setSaving(true); setSaveStatus('');
     try {
-      const dhIds = new Set((shiftData.dhItems || []).map(d => d.item.id));
       const dhFactsById = new Map();
-      const newFacts = {};
-      Object.entries(shiftData.shift.facts || {}).forEach(([k, v]) => {
-        const m = k.match(/^.+-(\d+)-pl-\d+$/);
-        if (m && dhIds.has(Number(m[1]))) return;
-        newFacts[k] = v;
-      });
-      (shiftData.dhItems || []).forEach(({ stationKey, item }) => {
+      const newFacts = { ...shiftData.shift.facts };
+      (shiftData.dhItems || []).forEach(row => {
+        const {item} = row;
         const val = factInputs[item.id] !== undefined
           ? Number(factInputs[item.id])
           : (factTotals[item.id] ?? 0);
-        newFacts[`${stationKey}-${item.id}-pl-0`] = val;
+        setDHFactTotal(newFacts, row, val);
         dhFactsById.set(String(item.id), { item_id: String(item.id), fact: val });
       });
       const savedManual = manualItems.map(it => ({
@@ -10107,7 +10192,8 @@ function DXFactsTab({dateKey, archiveIndex}) {
       }),
     ),
     loading && e('div', {style:{color:'var(--muted)', padding:24}}, 'Загрузка...'),
-    !loading && !shiftData && selDate &&
+    !loading && loadError && e('div', {role:'alert',style:{color:'var(--danger,#b91c1c)',padding:24}}, loadError),
+    !loading && !loadError && !shiftData && selDate &&
       e('div', {style:{color:'var(--muted)', padding:24, textAlign:'center'}}, 'Смена за выбранную дату не найдена'),
     !loading && shiftData && e('div', null,
       e('div', {style:{overflowX:'auto'}},
@@ -10123,7 +10209,8 @@ function DXFactsTab({dateKey, archiveIndex}) {
           ),
           e('tbody', null,
             // ДХ из техкарты
-            dhItems.map(({ item, plan }) => {
+            dhItems.map(row => {
+              const {item, plan} = row;
               const factVal = getFactVal(item.id);
               const factNum = Number(factVal);
               const planNum = Number(plan);
@@ -10132,6 +10219,7 @@ function DXFactsTab({dateKey, archiveIndex}) {
                   background: done ? 'var(--ok-bg,#f0fdf4)' : 'var(--bg)'}},
                 e('td', {style:{padding:'8px 12px', color:'var(--muted)', fontSize:12}}, item.id),
                 e('td', {style:{padding:'8px 12px'}}, item.name,
+                  renderDHCarryover(row),
                   renderDHSkipReasons(skipReasons[item.id])),
                 e('td', {style:{padding:'8px 12px', textAlign:'right', color:'var(--muted)'}}, planNum || '—'),
                 e('td', {style:{padding:'8px 12px', textAlign:'right'}},
@@ -10273,11 +10361,13 @@ function DXDistributionTab({dateKey}) {
   const [labelDates, setLabelDates] = useState({});  // {item_id: date, item_id+'_X': date}
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
     if (!selDate) return;
     setLoading(true);
     setInputs({}); setLabelDates({}); setSaveStatus('');
+    setLoadError('');
     (async () => {
       try {
         const [sr, dr] = await Promise.all([
@@ -10298,7 +10388,7 @@ function DXDistributionTab({dateKey}) {
           if (tr.ok) { const td = await tr.json(); udTc = td.techcard || td; }
         }
         const catalog = getCatalogForDate(selDate, eeTc, udTc);
-        const dhItems = getDHItems(catalog, sh.itemPackLines);
+        const dhItems = await getDHItemsForShift(catalog, sh);
         const factTotals = calcFactTotals(sh.facts);
         setShiftData({ shift: sh, dhItems, factTotals });
         if (dr.ok) {
@@ -10307,7 +10397,10 @@ function DXDistributionTab({dateKey}) {
           (dd.items || []).forEach(it => { m[it.item_id] = it; });
           setSaved(m);
         }
-      } catch {}
+      } catch (error) {
+        setShiftData(null);
+        setLoadError('Не удалось загрузить список ДХ и переносы: '+error.message);
+      }
       setLoading(false);
     })();
   }, [selDate]);
@@ -10321,9 +10414,11 @@ function DXDistributionTab({dateKey}) {
   const allRows = useMemo(() => {
     const seen = new Set();
     const rows = [];
-    dhItems.forEach(({ stationKey, item, plan }) => {
+    dhItems.forEach(d => {
+      const { stationKey, item, plan } = d;
       seen.add(item.id);
-      rows.push({ id: item.id, name: item.name, plan: plan || 0, fact: factTotals[item.id] || 0, stationKey, isManual: false });
+      rows.push({ id: item.id, name: item.name, plan: plan || 0, fact: factTotals[item.id] || 0, stationKey,
+        hasCarryover:d.hasCarryover, carryPlan:d.carryPlan, carryReasons:d.carryReasons, isManual: false });
     });
     manualItems.forEach(it => {
       if (seen.has(it.id || it.uid)) return;
@@ -10348,7 +10443,7 @@ function DXDistributionTab({dateKey}) {
   const handleSave = async () => {
     setSaving(true); setSaveStatus('');
     try {
-      const items = allRows.map(({ id, name, plan, fact, stationKey, isManual }) => {
+      const items = allRows.map(({ id, name, plan, fact, stationKey, isManual, hasCarryover }) => {
         const excess = Math.max(0, fact - plan);
         const toKitchen = Number(getVal(String(id), Math.min(fact, plan))) || 0;
         const toKitchenExcess = excess > 0 ? (Number(getVal(String(id)+'_X', excess)) || 0) : 0;
@@ -10360,7 +10455,9 @@ function DXDistributionTab({dateKey}) {
           label_date: getDate(String(id)) || null,
           to_kitchen_excess: toKitchenExcess,
           label_date_excess: excess > 0 ? (getDate(String(id)+'_X') || null) : null,
-          station_key: stationKey || null,
+          // Общий факт включает сегодняшнюю работу и prev-строки. Распределение
+          // не должно повторно записывать эту сумму в обычную строку цеха.
+          station_key: hasCarryover ? null : (stationKey || null),
           is_manual: isManual || false,
           total_fact: toKitchen + toKitchenExcess,
         };
@@ -10405,7 +10502,8 @@ function DXDistributionTab({dateKey}) {
       }),
     ),
     loading && e('div', {style:{color:'var(--muted)', padding:24}}, 'Загрузка...'),
-    !loading && !shiftData && selDate &&
+    !loading && loadError && e('div', {role:'alert',style:{color:'var(--danger,#b91c1c)',padding:24}}, loadError),
+    !loading && !loadError && !shiftData && selDate &&
       e('div', {style:{color:'var(--muted)', padding:24, textAlign:'center'}},
         'Смена за выбранную дату не найдена'),
     !loading && shiftData && allRows.length === 0 &&
@@ -10425,13 +10523,15 @@ function DXDistributionTab({dateKey}) {
             )
           ),
           e('tbody', null,
-            allRows.flatMap(({ id, name, plan, fact }) => {
+            allRows.flatMap(row => {
+              const { id, name, plan, fact } = row;
               const excess = Math.max(0, fact - plan);
               const keyMain = String(id);
               const keyX = String(id) + '_X';
               const mainRow = e('tr', {key: keyMain, style:{borderBottom: excess > 0 ? 'none' : '1px solid var(--border,#e5e7eb)'}},
                 e('td', {style:{padding:'8px 12px', color:'var(--muted)', fontSize:12}}, id),
                 e('td', {style:{padding:'8px 12px'}}, name,
+                  renderDHCarryover(row),
                   renderDHSkipReasons(skipReasons[id])),
                 e('td', {style:{padding:'8px 12px', textAlign:'right', color:'var(--muted)'}},
                   plan ? `${plan} уп` : '—'),
