@@ -4,9 +4,9 @@ const {validateSourceRows,saveSourceRows} = require('../lib/dh-distribution-sour
 
 const sources = () => [
   {item_id:12,row_key:'12',station_key:'dairy',line_idx:0,has_carryover:false,
-    to_kitchen:7,to_kitchen_excess:0,total_fact:7,label_date:'2026-11-18'},
+    to_kitchen:7,to_kitchen_excess:0,total_fact:7,expected_fact:25,label_date:'2026-11-18'},
   {item_id:12,row_key:'carry-12',station_key:'prev-dairy',line_idx:2,has_carryover:true,
-    to_kitchen:9,to_kitchen_excess:0,total_fact:9,label_date:'2026-11-18'},
+    to_kitchen:9,to_kitchen_excess:0,total_fact:9,expected_fact:50,label_date:'2026-11-18'},
 ];
 const items = [{item_id:12,to_kitchen:16,to_kitchen_excess:0}];
 
@@ -43,9 +43,11 @@ test('source persistence keeps current/carry multi-line facts separate and survi
   assert.deepEqual(facts.map(r=>r.value),[2,5,9,999]);
   assert.deepEqual(extra.dhDistributionRows,sources());
   assert.equal(extra.manualDhItems[0].fact,3);
-  await saveSourceRows(client,'2026-11-18',extra.dhDistributionRows);
+  await saveSourceRows(client,'2026-11-18',extra.dhDistributionRows.map(row=>({...row,expected_fact:row.total_fact})));
   assert.deepEqual(facts.map(r=>r.value),[2,5,9,999]);
   const changed=sources();
+  changed[0].expected_fact=7;
+  changed[1].expected_fact=9;
   changed[1].to_kitchen=19;
   changed[1].total_fact=19;
   await saveSourceRows(client,'2026-11-18',changed);

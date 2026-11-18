@@ -1,4 +1,5 @@
 // Keep plan/carry inputs independently; the control sheet still uses item totals.
+const {readShiftForUpdate, conflict} = require('./dh-shift-facts');
 function validateSourceRows(sourceRows, items) {
   if (!Array.isArray(sourceRows)) throw new Error('sourceRows must be an array');
   const seen = new Set();
@@ -24,6 +25,9 @@ function validateSourceRows(sourceRows, items) {
       }
     }
     if (row.total_fact !== row.to_kitchen + row.to_kitchen_excess) throw new Error('Invalid source total');
+    if (row.expected_fact !== undefined && (!Number.isFinite(row.expected_fact) || row.expected_fact < 0)) {
+      throw new Error('Invalid expected fact');
+    }
     if (!Number.isInteger(row.line_idx) || row.line_idx < 0) throw new Error('Invalid packing line');
     const total = totals.get(id) || {main:0, excess:0};
     total.main += row.to_kitchen;
@@ -41,15 +45,24 @@ function validateSourceRows(sourceRows, items) {
 }
 
 async function saveSourceRows(client, date, sourceRows) {
-  const {rows:[shift]} = await client.query('SELECT extra_json FROM shifts WHERE date=$1', [date]);
-  if (!shift) throw new Error('Shift not found');
+  const shift = await readShiftForUpdate(client, date);
+  const extra = JSON.parse(shift.extra_json || '{}');
   for (const row of sourceRows) {
-    if (row.is_manual) continue;
+    if (row.is_manual) {
+      const manual = (extra.manualDhItems || []).find(item=>String(item.id || item.uid) === String(row.item_id));
+      if (!manual) throw conflict('Список ручных позиций изменился. Обновите данные.');
+      const fact = Number(manual.fact) || 0;
+      if (fact !== (row.expected_fact ?? row.total_fact)) throw conflict();
+      manual.fact = row.total_fact;
+      continue;
+    }
     const {rows} = await client.query(
       'SELECT station_key, line_idx, value FROM shift_facts_n WHERE shift_date=$1 AND item_id=$2',
       [date, String(row.item_id)]);
     const matching = rows.filter(r => r.station_key.startsWith('prev-') === !!row.has_carryover);
-    let delta = row.total_fact - matching.reduce((sum, r) => sum + (Number(r.value) || 0), 0);
+    const actual = matching.reduce((sum, r) => sum + (Number(r.value) || 0), 0);
+    if (actual !== (row.expected_fact ?? row.total_fact)) throw conflict();
+    let delta = row.total_fact - actual;
     const updates = [];
     if (delta > 0) {
       const target = matching.find(r => r.station_key === row.station_key && r.line_idx === row.line_idx);
@@ -69,7 +82,6 @@ async function saveSourceRows(client, date, sourceRows) {
         [date, fact.station_key, String(row.item_id), fact.line_idx, fact.value]);
     }
   }
-  const extra = JSON.parse(shift.extra_json || '{}');
   extra.dhDistributionRows = sourceRows;
   await client.query('UPDATE shifts SET extra_json=$1 WHERE date=$2', [JSON.stringify(extra), date]);
 }

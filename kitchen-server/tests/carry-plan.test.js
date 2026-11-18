@@ -61,13 +61,13 @@ test('source shift packing overrides take priority over its techcard',async()=>{
   assert.equal((await createCarryPlanResolver(pool)('2026-11-17','prev-dairy','12',0)).qty,30);
 });
 
-async function shift(date,options) {
+async function shift(date,options,dhStorage=true) {
   const db=database(options);
   const source=fs.readFileSync(path.join(__dirname,'../routes/shifts.js'),'utf8');
   const context=vm.createContext({pool:db.pool,createCarryPlanResolver,
     getPrevDate:date=>new Date(Date.parse(date+'T12:00:00Z')-86400000).toISOString().slice(0,10)});
   vm.runInContext(source.slice(source.indexOf('async function buildShift('),source.indexOf('// ─── Запись смены')),context);
-  return JSON.parse(JSON.stringify(await context.buildShift(date)));
+  return JSON.parse(JSON.stringify(await context.buildShift(date,{dhStorage})));
 }
 
 test('API carry on the 18th identifies the 17th shift and shows 20 minus 10, not 900 minus 10',async()=>{
@@ -86,4 +86,10 @@ test('API carry on the 18th identifies the 17th shift and shows 20 minus 10, not
 test('completed incoming debt does not create a new carry even with a larger current plan',async()=>{
   const result=await shift('2026-11-18',{complete:true,repeatFact:20});
   assert.deepEqual(result.prevSkips,[]);
+});
+
+test('ordinary shift reading retains previous carry behavior outside DH/storage',async()=>{
+  const result=await shift('2026-11-18',{},false);
+  assert.equal(result.prevSkips[0].stationKey,'prev-dairy');
+  assert.equal(result.prevSkips[0].planQty,900);
 });

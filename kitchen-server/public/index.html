@@ -10063,7 +10063,7 @@ function DXFactsTab({dateKey, archiveIndex}) {
     setLoadError('');
     (async () => {
       try {
-        const sr = await fetch(`/api/shifts/${selDate}`);
+        const sr = await fetch(`/api/shifts/${selDate}?view=dh-storage`);
         if (!sr.ok) { setShiftData(null); setLoading(false); return; }
         const sd = await sr.json();
         const sh = sd.shift;
@@ -10108,11 +10108,18 @@ function DXFactsTab({dateKey, archiveIndex}) {
     }))};
     const r = await fetch(`/api/shifts/${selDate}`, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ shift: newShift }),
+      body: JSON.stringify({ shift: {manualDhItems:newShift.manualDhItems},
+        dhManualOnly:true, expectedManualDhItems:shiftData.shift.manualDhItems || [] }),
     });
     console.log('[saveManualItems] response', r.status, r.ok);
-    if (!r.ok) { const t = await r.text(); console.error('[saveManualItems] error:', t); }
-    if (r.ok) setShiftData(prev => ({ ...prev, shift: newShift }));
+    if (!r.ok) {
+      const result = await r.json().catch(()=>({}));
+      setSaveStatus('conflict:'+(result.error || 'Не удалось сохранить ручные позиции'));
+    }
+    if (r.ok) {
+      const result = await r.json();
+      setShiftData(prev => ({ ...prev, shift: result.shift || newShift }));
+    }
   }
 
   function handleAddManual() {
@@ -10185,11 +10192,13 @@ function DXFactsTab({dateKey, archiveIndex}) {
       const r = await fetch(`/api/shifts/${selDate}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shift: newShift, syncControl: true, dhFacts: [...dhFactsById.values()] }),
+        body: JSON.stringify({ shift: newShift, syncControl: true, dhFacts: [...dhFactsById.values()],
+          expectedFacts:shiftData.shift.facts || {},
+          expectedManualDhItems:shiftData.shift.manualDhItems || [] }),
       });
       if (r.ok) {
         const result = await r.json();
-        setShiftData(prev => ({ ...prev, shift: newShift }));
+        setShiftData(prev => ({ ...prev, shift: result.shift || newShift }));
         setFactInputs({});
         const sync = result.dhFactsSync;
         if (!sync) setSaveStatus('sheet-warn:Сервер не подтвердил запись факта в таблицу');
@@ -10203,7 +10212,10 @@ function DXFactsTab({dateKey, archiveIndex}) {
           setSaveStatus('ok');
           setTimeout(() => setSaveStatus(''), 2500);
         }
-      } else setSaveStatus('error');
+      } else {
+        const result = await r.json().catch(()=>({}));
+        setSaveStatus('conflict:'+(result.error || 'Ошибка сохранения'));
+      }
     } catch { setSaveStatus('error'); }
     setSaving(false);
   };
@@ -10375,6 +10387,8 @@ function DXFactsTab({dateKey, archiveIndex}) {
         }, saving ? 'Сохранение...' : 'Сохранить факт'),
         saveStatus==='ok' && e('span',{style:{color:'var(--ok,#16a34a)', fontWeight:600}},'✓ Сохранено'),
         saveStatus==='error' && e('span',{style:{color:'var(--danger,#dc2626)'}},'Ошибка сохранения'),
+        saveStatus.startsWith('conflict:') && e('span',{role:'alert',style:{color:'var(--danger,#dc2626)'}},
+          'Не сохранено. '+saveStatus.slice(9)),
         saveStatus.startsWith('sheet-warn:') && e('span',{style:{color:'#b45309',fontSize:13}},
           'Факт сохранён в трекере. '+saveStatus.slice(11)),
       )
@@ -10403,7 +10417,7 @@ function DXDistributionTab({dateKey}) {
     (async () => {
       try {
         const [sr, dr] = await Promise.all([
-          fetch(`/api/shifts/${selDate}`),
+          fetch(`/api/shifts/${selDate}?view=dh-storage`),
           fetch(`/api/shifts/${selDate}/dh-storage`),
         ]);
         if (!sr.ok) { setShiftData(null); setSaved({}); setLoading(false); return; }
@@ -10498,6 +10512,7 @@ function DXDistributionTab({dateKey}) {
           station_key: stationKey || null,
           is_manual: isManual || false,
           total_fact: toKitchen + toKitchenExcess,
+          expected_fact:fact,
         };
       });
       // Внешние таблицы хранят итог по ID; в приложении сохраняем оба источника.
@@ -10530,7 +10545,12 @@ function DXDistributionTab({dateKey}) {
             const source = sourceRows.find(it => it.row_key === dhRowKey(row));
             setDHFactTotal(facts, row, source.total_fact);
           });
-          return {...prev, shift:{...prev.shift, facts}, factTotals:calcFactTotals(facts)};
+          const manualDhItems=(prev.shift.manualDhItems || []).map(item=>{
+            const source=sourceRows.find(row=>row.is_manual &&
+              String(row.item_id)===String(item.id || item.uid));
+            return source ? {...item,fact:source.total_fact} : item;
+          });
+          return {...prev, shift:{...prev.shift, facts,manualDhItems}, factTotals:calcFactTotals(facts)};
         });
 
         if (resp.residuesSync?.status === 'error') {
@@ -10544,9 +10564,8 @@ function DXDistributionTab({dateKey}) {
           setTimeout(() => setSaveStatus(''), 3000);
         }
       } else {
-        const errText = await r.text().catch(() => '');
-        console.error('[dh-storage] HTTP error', r.status, errText);
-        setSaveStatus('error');
+        const result = await r.json().catch(()=>({}));
+        setSaveStatus('conflict:'+(result.error || 'Ошибка сохранения'));
       }
     } catch(e) { console.error('[dh-storage] catch', e); setSaveStatus('error'); }
     setSaving(false);
@@ -10664,6 +10683,8 @@ function DXDistributionTab({dateKey}) {
         }, saving ? 'Сохранение...' : 'Сохранить'),
         saveStatus==='ok' && e('span',{style:{color:'var(--ok,#16a34a)', fontWeight:600}},'✓ Сохранено в БД и в таблицу'),
         saveStatus==='error' && e('span',{style:{color:'var(--danger,#dc2626)'}},'Ошибка сохранения'),
+        saveStatus.startsWith('conflict:') && e('span',{role:'alert',style:{color:'var(--danger,#dc2626)'}},
+          'Не сохранено. '+saveStatus.slice(9)),
         saveStatus.startsWith('sheet-error:') && e('span',{style:{color:'#b45309', fontSize:13}},
           '✓ Сохранено в БД | Ошибка таблицы: '+saveStatus.slice(12)),
         saveStatus.startsWith('sheet-warn:') && e('span',{style:{color:'#b45309', fontSize:13}},

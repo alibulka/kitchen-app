@@ -13,6 +13,9 @@ function route({ fail = false, unmatched = [] } = {}) {
   const context = {
     router: { post: (_url, fn) => { handler = fn; } },
     saveShift: async (date, shift) => saved.push({ date, shift }),
+    saveDHShiftFacts: async (_pool,date,body)=>saved.push({date,shift:body.shift}),
+    pool:{},
+    buildShift:async()=>saved.at(-1).shift,
     RE_FACT_KEY: /^(.+)-(\d+)-pl-(\d+)$/,
     process: { env: { GOOGLE_CREDENTIALS_JSON: 'test-only' } },
     console: { log() {}, error() {} },

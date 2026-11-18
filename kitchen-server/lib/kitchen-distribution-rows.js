@@ -1,4 +1,5 @@
 const { isoToDDMMYYYY } = require('./sheets-utils');
+const { updateShiftMetadata } = require('./dh-shift-facts');
 
 // Keep distribution/UI rows separate; combine only exported quantities with
 // an explicitly selected, identical label date. An unset date is not a match.
@@ -127,14 +128,11 @@ async function writeSourceSnapshot({
   return {ok:true, appended, updated};
 
   async function persistRefs() {
-    // Re-read after Google calls so other shift metadata is not overwritten.
-    const {rows:[current]} = await pool.query('SELECT extra_json FROM shifts WHERE date=$1', [date]);
-    if (!current) throw new Error('Смена удалена во время сохранения ДХ');
-    const metadata = JSON.parse(current.extra_json || '{}');
-    metadata.dhLabelSheetRows = [
-      ...(metadata.dhLabelSheetRows || []).filter(ref=>ref.sheetKey !== sheetKey), ...refs,
-    ];
-    await pool.query('UPDATE shifts SET extra_json=$1 WHERE date=$2', [JSON.stringify(metadata), date]);
+    await updateShiftMetadata(pool, date, metadata => {
+      metadata.dhLabelSheetRows = [
+        ...(metadata.dhLabelSheetRows || []).filter(ref=>ref.sheetKey !== sheetKey), ...refs,
+      ];
+    });
   }
 }
 

@@ -19,7 +19,7 @@ const components = {
 const nodes = node => !node || typeof node !== 'object' ? [] : [node, ...node.children.flatMap(nodes)];
 const text = node => typeof node === 'string' ? node : (node?.children || []).map(text).join(' ');
 
-function render(tab, { reasons = {}, fact = 0, date = '2026-10-15', reply } = {}) {
+function render(tab, { reasons = {}, fact = 0, date = '2026-10-15', reply, inputs = {}, ok = true } = {}) {
   const shift = {
     facts: { 'meat-8874-pl-0': fact, 'packing-123-pl-0': 999 },
     skipReasons: reasons,
@@ -30,7 +30,7 @@ function render(tab, { reasons = {}, fact = 0, date = '2026-10-15', reply } = {}
   const shiftData = { shift, dhItems, factTotals: { 8874: fact } };
   const state = tab === 'facts'
     ? [date, shiftData, false, {}, false, '', shift.manualDhItems, null, '', '', '', [], false, []]
-    : [date, shiftData, false, {}, {}, {}, false, ''];
+    : [date, shiftData, false, {}, inputs, {}, false, ''];
   let hook = 0;
   const requests = [];
   const context = {
@@ -46,7 +46,7 @@ function render(tab, { reasons = {}, fact = 0, date = '2026-10-15', reply } = {}
     console,
     fetch: async (url, options) => {
       requests.push({ url, body: JSON.parse(options.body) });
-      return { ok: true, json: async () => reply || ({
+      return { ok, json: async () => reply || ({
         sheetSync: { written: 1 }, dhFactsSync: { ok: true, written: 2, unmatched: [] },
       }) };
     },
@@ -146,3 +146,20 @@ test('distribution reports a residues export failure even if the control sheet s
   await save.props.onClick();
   assert.match(state[7],/^sheet-error:Ошибка записи в «Остатки кухни»: Google unavailable$/);
 });
+
+test('distribution keeps the new manual fact in its local baseline after a successful save',async()=>{
+  const {tree,state,requests}=render('distribution',{inputs:{9004:'5'}});
+  await nodes(tree).find(n=>n.type==='button'&&text(n)==='Сохранить').props.onClick();
+  const manual=requests[0].body.sourceRows.find(r=>r.is_manual);
+  assert.equal(manual.expected_fact,2);
+  assert.equal(manual.total_fact,5);
+  assert.equal(state[1].shift.manualDhItems[0].fact,5);
+});
+
+for (const tab of ['facts','distribution']) {
+  test(`${tab}: a conflict is shown as unsaved, not as a saved fact with an export warning`,async()=>{
+    const {tree,state}=render(tab,{ok:false,reply:{error:'Факты изменились. Обновите данные.'}});
+    await nodes(tree).find(n=>n.type==='button'&&text(n)===(tab==='facts'?'Сохранить факт':'Сохранить')).props.onClick();
+    assert.equal(state[tab==='facts'?5:7],'conflict:Факты изменились. Обновите данные.');
+  });
+}

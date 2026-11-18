@@ -4,6 +4,7 @@ const { pool } = require('../db');
 const { sheetRowKey } = require('../lib/sheets-utils');
 const { validateSourceRows, saveSourceRows } = require('../lib/dh-distribution-sources');
 const { createCarryPlanResolver } = require('../lib/carry-plan');
+const { saveDHShiftFacts } = require('../lib/dh-shift-facts');
 let writeFacts, writeFacts2;
 try { ({ writeFacts, writeFacts2 } = require('../lib/facts-sheets')); } catch {}
 let writeFactsToControlSheet;
@@ -13,7 +14,7 @@ try { ({ appendToKitchenResidues } = require('../lib/kitchen-residues-sheet')); 
 
 // ─── Чтение смены ─────────────────────────────────────────────────────────────
 
-async function buildShift(date) {
+async function buildShift(date, {dhStorage = false} = {}) {
   const { rows: [shiftRow] } = await pool.query(
     'SELECT date, techcard_id, ud_techcard_id, extra_json FROM shifts WHERE date = $1', [date]
   );
@@ -78,7 +79,8 @@ async function buildShift(date) {
         'SELECT station_key, item_id, line_idx, value FROM shift_facts_n WHERE shift_date=$1',
         [prevDate]
       ),
-      pool.query('SELECT item_id, lines_json FROM shift_pack_lines WHERE shift_date=$1', [prevDate]),
+      dhStorage ? pool.query('SELECT item_id, lines_json FROM shift_pack_lines WHERE shift_date=$1', [prevDate])
+        : Promise.resolve({rows:[]}),
     ]);
     for (const row of prevOverrides) {
       JSON.parse(row.lines_json).forEach((line, index) => {
@@ -110,9 +112,9 @@ async function buildShift(date) {
     }
 
     // Повторный перенос работает с остатком, пришедшим на вчерашнюю смену.
-    const resolveCarryPlan = createCarryPlanResolver(pool);
+    const resolveCarryPlan = dhStorage ? createCarryPlanResolver(pool) : null;
     for (const row of packLineRows) {
-      if (!row.stationKey.startsWith('prev-')) continue;
+      if (!dhStorage || !row.stationKey.startsWith('prev-')) continue;
       row.carryPlan = await resolveCarryPlan(prevDate, row.stationKey, row.itemId, row.lineIdx);
     }
 
@@ -157,7 +159,7 @@ async function buildShift(date) {
       const yesterdayFact = prevFactMap[`${r.stationKey}|${r.itemId}|${r.lineIdx}`] ?? null;
       const ld = r.carryPlan || planLineMap[`${r.itemId}|${r.lineIdx}`] || {};
       prevSkips.push({
-        stationKey: r.stationKey.replace(/^(?:prev-)+/, ''),
+        stationKey: dhStorage ? r.stationKey.replace(/^(?:prev-)+/, '') : r.stationKey,
         sourceStationKey:r.stationKey, sourceDate:prevDate,
         originDate:r.carryPlan?.originDate || prevDate,
         itemId: r.itemId, lineIdx: r.lineIdx,
@@ -253,7 +255,8 @@ async function saveShift(date, shift) {
   const udTechcardId = shift.udTechcardId || null;
 
   await pool.withTransaction(async (client) => {
-    const {rows:[existing]} = await client.query('SELECT extra_json FROM shifts WHERE date=$1', [date]);
+    const {rows:[existing]} = await client.query('SELECT extra_json FROM shifts WHERE date=$1'+
+      (typeof client.release === 'function' ? ' FOR UPDATE' : ''), [date]);
     const extraJson = JSON.stringify({
       ...JSON.parse(existing?.extra_json || '{}'),
       manualDhItems: shift.manualDhItems || [],
@@ -491,7 +494,7 @@ router.get('/summary', async (req, res) => {
 
 router.get('/:date', async (req, res) => {
   try {
-    const shift = await buildShift(req.params.date);
+    const shift = await buildShift(req.params.date, {dhStorage:req.query?.view === 'dh-storage'});
     res.json({ shift });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -500,7 +503,8 @@ router.get('/:date', async (req, res) => {
 
 router.post('/:date', async (req, res) => {
   const { date } = req.params;
-  const { shift, clientId, syncControl, dhFacts } = req.body;
+  let { shift } = req.body;
+  const { clientId, syncControl, dhFacts, dhManualOnly } = req.body;
   if (!shift) return res.status(400).json({ error: 'shift required' });
   if (dhFacts !== undefined) {
     if (!syncControl || !Array.isArray(dhFacts) || dhFacts.some(it =>
@@ -512,7 +516,10 @@ router.post('/:date', async (req, res) => {
   }
 
   try {
-    await saveShift(date, shift);
+    if (dhFacts !== undefined || dhManualOnly) {
+      await saveDHShiftFacts(pool, date, req.body);
+      shift = await buildShift(date);
+    } else await saveShift(date, shift);
     const wss = req.app.get('wss');
     if (wss) {
       const msg = JSON.stringify({ type: 'shift_updated', date, shift, clientId: clientId || null });
@@ -568,9 +575,10 @@ router.post('/:date', async (req, res) => {
         dhFactsSync = { status: 'error', message: e.message };
       }
     }
-    res.json({ ok: true, controlSync, dhFactsSync });
+    res.json({ ok: true, controlSync, dhFactsSync,
+      ...((dhFacts !== undefined || dhManualOnly) ? {shift} : {}) });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -691,7 +699,7 @@ router.post('/:date/dh-storage', async (req, res) => {
       }
     }
     // Обновляем fact ручных позиций в extra_json
-    const manualUpdates = items.filter(it => it.is_manual && it.total_fact !== undefined);
+    const manualUpdates = sourceRows ? [] : items.filter(it => it.is_manual && it.total_fact !== undefined);
     if (manualUpdates.length > 0) {
       const { rows: [shiftRow] } = await pool.query('SELECT extra_json FROM shifts WHERE date=$1', [date]);
       if (shiftRow) {
@@ -710,7 +718,7 @@ router.post('/:date/dh-storage', async (req, res) => {
     res.json({ ok: true, sheetSync, residuesSync });
   } catch (err) {
     console.error('[dh-storage] CATCH ERROR:', err.message, err.stack);
-    if (!res.headersSent) res.status(500).json({ error: err.message });
+    if (!res.headersSent) res.status(err.status || 500).json({ error: err.message });
   }
 });
 
