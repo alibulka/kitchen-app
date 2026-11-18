@@ -10224,7 +10224,7 @@ function DXFactsTab({dateKey, archiveIndex}) {
           ),
           e('tbody', null,
             // ДХ из техкарты
-            dhItems.map(row => {
+            [...dhItems].sort((a,b) => Number(!!b.hasCarryover) - Number(!!a.hasCarryover)).map(row => {
               const {item, plan} = row;
               const factVal = getFactVal(row);
               const factNum = Number(factVal);
@@ -10566,7 +10566,7 @@ function DXDistributionTab({dateKey}) {
             )
           ),
           e('tbody', null,
-            allRows.flatMap(row => {
+            [...allRows].sort((a,b) => Number(!!b.hasCarryover) - Number(!!a.hasCarryover)).flatMap(row => {
               const { id, name, plan, fact } = row;
               const excess = Math.max(0, fact - plan);
               const keyMain = dhRowKey(row);

@@ -170,6 +170,8 @@ for (const tab of ['facts','distribution']) {
     assert.doesNotMatch(text(row),/Перенос/);
     const carryRow = nodes(tree).find(n=>n.type==='tr' && n.props.key==='carry-12');
     assert.ok(carryRow);
+    const visibleRows = nodes(tree).filter(n=>n.type==='tr' && ['12','carry-12'].includes(String(n.props.key)));
+    assert.deepEqual(visibleRows.map(n=>String(n.props.key)),['carry-12','12']);
     assert.equal(carryRow.props.style.background,'#fef3c7');
     assert.match(text(carryRow),/70/);
     const save = nodes(tree).find(n=>n.type==='button' && text(n)===(tab==='facts'?'Сохранить факт':'Сохранить'));
