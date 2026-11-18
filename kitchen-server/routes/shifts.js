@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { pool } = require('../db');
 const { sheetRowKey } = require('../lib/sheets-utils');
+const { validateSourceRows, saveSourceRows } = require('../lib/dh-distribution-sources');
 let writeFacts, writeFacts2;
 try { ({ writeFacts, writeFacts2 } = require('../lib/facts-sheets')); } catch {}
 let writeFactsToControlSheet;
@@ -232,7 +233,11 @@ async function saveShift(date, shift) {
   const udTechcardId = shift.udTechcardId || null;
 
   await pool.withTransaction(async (client) => {
-    const extraJson = JSON.stringify({ manualDhItems: shift.manualDhItems || [] });
+    const {rows:[existing]} = await client.query('SELECT extra_json FROM shifts WHERE date=$1', [date]);
+    const extraJson = JSON.stringify({
+      ...JSON.parse(existing?.extra_json || '{}'),
+      manualDhItems: shift.manualDhItems || [],
+    });
     await client.query(`
       INSERT INTO shifts(date, techcard_id, ud_techcard_id, extra_json) VALUES($1, $2, $3, $4)
       ON CONFLICT(date) DO UPDATE SET techcard_id = $2, ud_techcard_id = $3, extra_json = $4, updated_at = NOW()::text
@@ -556,7 +561,9 @@ router.get('/:date/dh-storage', async (req, res) => {
   try {
     const { rows } = await pool.query(
       'SELECT item_id, to_kitchen, to_storage, label_date, to_kitchen_excess, label_date_excess FROM shift_dh_storage WHERE shift_date=$1', [date]);
-    res.json({ items: rows });
+    const { rows:[shift] } = await pool.query('SELECT extra_json FROM shifts WHERE date=$1', [date]);
+    const extra = JSON.parse(shift?.extra_json || '{}');
+    res.json({ items: rows, sourceRows:extra.dhDistributionRows || [] });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -564,8 +571,12 @@ router.get('/:date/dh-storage', async (req, res) => {
 
 router.post('/:date/dh-storage', async (req, res) => {
   const { date } = req.params;
-  const { items } = req.body;
+  const { items, sourceRows } = req.body;
   if (!Array.isArray(items)) return res.status(400).json({ error: 'items required' });
+  if (sourceRows !== undefined) {
+    try { validateSourceRows(sourceRows, items); }
+    catch (error) { return res.status(400).json({error:error.message}); }
+  }
   try {
     // Читаем предыдущее состояние ДО обновления — для сравнения
     const { rows: prevRows } = await pool.query(
@@ -573,13 +584,16 @@ router.post('/:date/dh-storage', async (req, res) => {
     const prevMap = {};
     prevRows.forEach(r => { prevMap[r.item_id] = r; });
 
-    for (const it of items) {
-      await pool.query(
-        `INSERT INTO shift_dh_storage(shift_date, item_id, to_kitchen, to_storage, label_date, to_kitchen_excess, label_date_excess)
-         VALUES($1,$2,$3,$4,$5,$6,$7)
-         ON CONFLICT(shift_date, item_id) DO UPDATE SET to_kitchen=$3, to_storage=$4, label_date=$5, to_kitchen_excess=$6, label_date_excess=$7`,
-        [date, it.item_id, it.to_kitchen ?? 0, it.to_storage ?? 0, it.label_date ?? null, it.to_kitchen_excess ?? 0, it.label_date_excess ?? null]);
-    }
+    await pool.withTransaction(async client => {
+      if (sourceRows) await saveSourceRows(client, date, sourceRows);
+      for (const it of items) {
+        await client.query(
+          `INSERT INTO shift_dh_storage(shift_date, item_id, to_kitchen, to_storage, label_date, to_kitchen_excess, label_date_excess)
+           VALUES($1,$2,$3,$4,$5,$6,$7)
+           ON CONFLICT(shift_date, item_id) DO UPDATE SET to_kitchen=$3, to_storage=$4, label_date=$5, to_kitchen_excess=$6, label_date_excess=$7`,
+          [date, it.item_id, it.to_kitchen ?? 0, it.to_storage ?? 0, it.label_date ?? null, it.to_kitchen_excess ?? 0, it.label_date_excess ?? null]);
+      }
+    });
 
     // Определяем только новые или изменённые позиции для записи в Sheets
     const changedItems = items.filter(it => {
@@ -645,7 +659,7 @@ router.post('/:date/dh-storage', async (req, res) => {
     console.log('[dh-storage] синхронизация фактов, items=', items.length);
     for (const it of items) {
       if (it.total_fact === undefined || it.total_fact === null) continue;
-      if (!it.is_manual && it.station_key) {
+      if (!sourceRows && !it.is_manual && it.station_key) {
         // Обновляем shift_facts_n для обычных позиций
         await pool.query(
           `INSERT INTO shift_facts_n(shift_date, station_key, item_id, line_idx, value)

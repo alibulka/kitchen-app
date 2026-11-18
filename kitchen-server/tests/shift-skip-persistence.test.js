@@ -9,11 +9,15 @@ const start = source.indexOf('const RE_FACT_KEY =');
 const end = source.indexOf('// Определяем плановую дату', start);
 assert.ok(start >= 0 && end > start);
 
-function setup() {
+function setup(extra = {}) {
   const statuses = new Map();
   const facts = new Map();
+  let persistedExtra;
   const query = async (sql, params) => {
-    if (sql.includes('INSERT INTO shift_item_status') && sql.includes('skip_reason')) {
+    if (sql.startsWith('SELECT extra_json')) return {rows:[{extra_json:JSON.stringify(extra)}]};
+    if (sql.includes('INSERT INTO shifts(')) {
+      persistedExtra=JSON.parse(params[3]);
+    } else if (sql.includes('INSERT INTO shift_item_status') && sql.includes('skip_reason')) {
       const [date, station, item, done, doneAt, reason, skipAt] = params;
       statuses.set(`${station}-${item}`, { date, done, doneAt, reason, skipAt });
     } else if (sql.includes('INSERT INTO shift_facts_n')) {
@@ -25,8 +29,16 @@ function setup() {
   const context = { pool: { withTransaction: callback => callback({ query }) } };
   vm.createContext(context);
   vm.runInContext(source.slice(start, end), context);
-  return { save: context.saveShift, statuses, facts };
+  return { save: context.saveShift, statuses, facts, getExtra:()=>persistedExtra };
 }
+
+test('saving workshop facts preserves independently saved distribution metadata',async()=>{
+  const extra={dhDistributionRows:[{row_key:'carry-12',label_date:'2026-11-17'}],testFixture:'preview'};
+  const {save,getExtra}=setup(extra);
+  await save('2026-11-18',{facts:{},manualDhItems:[]});
+  assert.equal(getExtra().dhDistributionRows[0].row_key,'carry-12');
+  assert.equal(getExtra().testFixture,'preview');
+});
 
 for (const reason of ['no_material', 'no_time']) {
   for (const done of [false, true]) {
