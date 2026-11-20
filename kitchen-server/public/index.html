@@ -10226,8 +10226,8 @@ function DXFactsTab({dateKey, archiveIndex}) {
 
   return e('div', {style:{padding:'16px 8px', maxWidth:900, margin:'0 auto'}},
     e('div', {role:'note', style:{padding:'12px 16px', marginBottom:16, border:'1px solid #f59e0b',
-      borderRadius:8, background:'#fffbeb', color:'#78350f', fontSize:14, fontWeight:600, lineHeight:1.5}},
-      'Все заготовки, которые не были выполнены по причине "Нет сырья" необходимо перенести в менедже на следующий день работ'),
+      borderRadius:8, background:'#fffbeb', color:'#78350f', fontSize:14, fontWeight:600, lineHeight:1.5, whiteSpace:'pre-line'}},
+      'Заготовки, которые "Не успели" сделать не надо переносить в Менедже.\nПереносите только заготовки, которые были не выполнены по причине "Нет сырья"'),
     e('div', {style:{display:'flex', alignItems:'center', gap:16, marginBottom:20, flexWrap:'wrap'}},
       e('label', {style:{fontWeight:600, fontSize:14}}, 'Дата работ:'),
       e('input', {

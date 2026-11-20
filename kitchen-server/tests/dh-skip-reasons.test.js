@@ -58,10 +58,11 @@ function render(tab, { reasons = {}, fact = 0, date = '2026-10-15', reply, input
 }
 
 test('Fact DH shows the raw-material reminder above the date selector, without affecting distribution', () => {
-  const reminder = 'Все заготовки, которые не были выполнены по причине "Нет сырья" необходимо перенести в менедже на следующий день работ';
+  const reminder = 'Заготовки, которые "Не успели" сделать не надо переносить в Менедже.\nПереносите только заготовки, которые были не выполнены по причине "Нет сырья"';
   const {tree,requests} = render('facts');
   assert.equal(tree.children[0].props.role, 'note');
   assert.equal(text(tree.children[0]), reminder);
+  assert.equal(tree.children[0].props.style.whiteSpace, 'pre-line');
   assert.match(text(tree.children[1]), /Дата работ:/);
   assert.equal(requests.length, 0);
   assert.ok(!text(render('distribution').tree).includes(reminder));
