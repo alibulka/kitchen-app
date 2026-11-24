@@ -156,7 +156,11 @@ for (const tab of ['facts','distribution']) {
     assert.equal(state[1].shift.facts['prev-dairy-12-pl-2'],9);
     await save(rerender()).props.onClick();
     for(const request of requests) {
-      if(tab==='facts') assert.equal(request.dhFacts[0].fact,16);
+      if(tab==='facts') {
+        assert.equal(request.dhFacts[0].fact,16);
+        assert.equal(request.dhFacts[0].plan,state[1].dhItems.reduce((sum,row)=>sum+row.plan,0));
+        assert.ok(request.dhFacts[0].name);
+      }
       else {
         assert.equal(request.items[0].total_fact,16);
         assert.deepEqual(request.sourceRows.map(r=>r.total_fact),[7,9]);

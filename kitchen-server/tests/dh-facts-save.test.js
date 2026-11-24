@@ -62,6 +62,18 @@ test('manual-only DH shift exports even with no workshop facts', async () => {
   assert.equal(exported[0][0].factValue, 3);
 });
 
+test('new and carried DH export their displayed plan/name with selected work date', async () => {
+  const {post, exported} = route();
+  await post({syncControl:true, shift:{facts:{}}, dhFacts:[
+    {item_id:'9254', name:'ДХ индейка', plan:200, fact:200},
+    {item_id:'9004', name:'ДХ новая', plan:50, fact:55},
+  ]});
+  assert.deepEqual(exported[0], [
+    {itemId:'9254',name:'ДХ индейка',planDate:'2026-10-15',planValue:200,factValue:200},
+    {itemId:'9004',name:'ДХ новая',planDate:'2026-10-15',planValue:50,factValue:55},
+  ]);
+});
+
 test('ordinary workshop save does not write the DH file', async () => {
   const { post, exported } = route();
   await post({ shift: { facts: { 'meat-8981-pl-0': 2067 } } });
@@ -81,6 +93,8 @@ for (const dhFacts of [
   [{ item_id: '1', fact: -2 }],
   [{ item_id: '1', fact: '5' }],
   [{ item_id: '1', fact: 2 }, { item_id: '1', fact: 3 }],
+  [{ item_id: '1', fact: 2, plan: -1 }],
+  [{ item_id: '1', fact: 2, name: '' }],
 ]) {
   test(`invalid DH facts are rejected before persistence: ${JSON.stringify(dhFacts)}`, async () => {
     const { post, saved, exported } = route();

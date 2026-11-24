@@ -110,7 +110,8 @@ for (const tab of Object.keys(components)) {
       assert.equal(requests[0].body.shift.skipReasons['meat-8874-pl-0'], 'no_material');
       assert.equal(requests[0].body.shift.facts['meat-8874-pl-0'], 12);
       assert.deepEqual(requests[0].body.dhFacts, [
-        { item_id: '8874', fact: 12 }, { item_id: '9004', fact: 2 },
+        { item_id: '8874', name: 'ДХ заготовка', plan: 24, fact: 12 },
+        { item_id: '9004', name: 'ДХ ручная', plan: 10, fact: 2 },
       ]);
     } else {
       assert.equal(requests[0].body.items.find(it => it.item_id === 8874).total_fact, 12);

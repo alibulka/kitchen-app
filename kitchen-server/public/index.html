@@ -10175,7 +10175,10 @@ function DXFactsTab({dateKey, archiveIndex}) {
         const val = Number(getFactVal(row)) || 0;
         setDHFactTotal(newFacts, row, val);
         const id = String(item.id);
-        dhFactsById.set(id, { item_id: id, fact: (dhFactsById.get(id)?.fact || 0) + val });
+        const previous = dhFactsById.get(id);
+        dhFactsById.set(id, { item_id: id, name: item.name,
+          plan: (previous?.plan || 0) + (Number(row.plan) || 0),
+          fact: (previous?.fact || 0) + val });
       });
       const savedManual = manualItems.map(it => ({
         uid: it.uid,
@@ -10187,7 +10190,7 @@ function DXFactsTab({dateKey, archiveIndex}) {
       const newShift = { ...shiftData.shift, facts: newFacts, manualDhItems: savedManual };
       savedManual.forEach(it => {
         const id = String(it.id || it.uid);
-        dhFactsById.set(id, { item_id: id, fact: it.fact });
+        dhFactsById.set(id, { item_id: id, name: it.name, plan: it.plan, fact: it.fact });
       });
       const r = await fetch(`/api/shifts/${selDate}`, {
         method: 'POST',

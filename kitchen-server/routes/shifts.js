@@ -509,7 +509,9 @@ router.post('/:date', async (req, res) => {
   if (dhFacts !== undefined) {
     if (!syncControl || !Array.isArray(dhFacts) || dhFacts.some(it =>
       !it || !String(it.item_id ?? '').trim() || typeof it.fact !== 'number' ||
-      !Number.isFinite(it.fact) || it.fact < 0
+      !Number.isFinite(it.fact) || it.fact < 0 ||
+      (it.plan !== undefined && (typeof it.plan !== 'number' || !Number.isFinite(it.plan) || it.plan < 0)) ||
+      (it.name !== undefined && (typeof it.name !== 'string' || !it.name.trim()))
     ) || new Set(dhFacts.map(it => String(it.item_id).trim())).size !== dhFacts.length) {
       return res.status(400).json({ error: 'Некорректный список фактов ДХ' });
     }
@@ -569,6 +571,8 @@ router.post('/:date', async (req, res) => {
         // Передаём только позиции, показанные во вкладке «Факт ДХ», не все факты цехов.
         dhFactsSync = await writeFacts2(dhFacts.map(it => ({
           itemId: String(it.item_id).trim(), planDate: date, factValue: it.fact,
+          ...(it.name !== undefined ? {name: it.name} : {}),
+          ...(it.plan !== undefined ? {planValue: it.plan} : {}),
         })));
       } catch (e) {
         console.error('[dh-facts-sheet] Ошибка:', e.message);

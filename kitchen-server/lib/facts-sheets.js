@@ -156,7 +156,16 @@ const COL2_WRAPPER_ID = 0; // A
 const COL2_DATE       = 2; // C
 const COL2_FACT       = 4; // E
 
-async function writeFacts2(updates) {
+// Serialize read/append cycles so simultaneous saves in this server cannot
+// both decide that the same ID/date row is missing.
+let facts2Queue = Promise.resolve();
+function writeFacts2(updates) {
+  const result = facts2Queue.then(() => writeFacts2Snapshot(updates));
+  facts2Queue = result.catch(() => {});
+  return result;
+}
+
+async function writeFacts2Snapshot(updates) {
   if (!FACTS_SHEETS_ENABLED) {
     return { status: 'disabled', written: 0, message: 'Запись факта в таблицу отключена для этого окружения' };
   }
@@ -172,7 +181,12 @@ async function writeFacts2(updates) {
       console.warn(`[facts-sheets2] некорректный факт: ${u.factValue}`);
       continue;
     }
-    totals[key] = (totals[key] || 0) + factNumber;
+    const entry = totals[key] || (totals[key] = {fact: 0, plan: 0, name: '', hasPlan: true});
+    entry.fact += factNumber;
+    const plan = normalizeFactNumber(u.planValue);
+    entry.hasPlan = entry.hasPlan && plan !== null && plan >= 0;
+    if (plan !== null) entry.plan += plan;
+    if (String(u.name || '').trim()) entry.name = String(u.name).trim();
   }
 
   const token = await getAccessToken();
@@ -192,26 +206,41 @@ async function writeFacts2(updates) {
   }
 
   const batchData = [];
+  const newRows = [];
   const unmatched = [];
-  for (const [key, total] of Object.entries(totals)) {
+  for (const [key, entry] of Object.entries(totals)) {
     const rowNum = index[key];
     if (!rowNum) {
       const separator = key.indexOf('|');
-      unmatched.push({ itemId: key.slice(0, separator), planDate: key.slice(separator + 1) });
+      const itemId = key.slice(0, separator), workDate = key.slice(separator + 1);
+      // Do not create rows for work that was not performed. Older clients
+      // without name/plan must report a missing row, never invent its plan.
+      if (entry.fact <= 0) continue;
+      if (!entry.name || !entry.hasPlan) {
+        unmatched.push({ itemId, planDate: workDate });
+        continue;
+      }
+      newRows.push([itemId, entry.name, workDate, entry.plan, entry.fact]);
       continue;
     }
-    batchData.push({ range: `${SHEET_NAME_2}!E${rowNum}`, values: [[total]] });
+    batchData.push({ range: `${SHEET_NAME_2}!E${rowNum}`, values: [[entry.fact]] });
   }
 
-  if (!batchData.length) return { ok: true, written: 0, unmatched };
+  if (newRows.length) {
+    await httpsReq('POST', 'sheets.googleapis.com',
+      `/v4/spreadsheets/${SPREADSHEET_ID_2}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+      token, JSON.stringify({values: newRows}), 'application/json');
+  }
 
+  if (batchData.length) {
   const body = JSON.stringify({ valueInputOption: 'RAW', data: batchData });
   await httpsReq('POST', 'sheets.googleapis.com',
     `/v4/spreadsheets/${SPREADSHEET_ID_2}/values:batchUpdate`,
     token, body, 'application/json');
+  }
 
-  console.log(`[facts-sheets2] обновлено ${batchData.length} ячеек`);
-  return { ok: true, written: batchData.length, unmatched };
+  console.log(`[facts-sheets2] обновлено ${batchData.length} ячеек, добавлено ${newRows.length} строк`);
+  return { ok: true, written: batchData.length + newRows.length, appended: newRows.length, unmatched };
 }
 
 module.exports = { writeFacts, writeFacts2 };

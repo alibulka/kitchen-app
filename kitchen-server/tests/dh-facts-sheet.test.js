@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../lib/facts-sheets.js'), 'utf8');
-function writer({ enabled = true, rows = [], fail = false } = {}) {
+function writer({ enabled = true, rows = [], fail = false, failAppend = false } = {}) {
   const writes = [];
   const context = {
     require, Buffer,
@@ -17,7 +17,9 @@ function writer({ enabled = true, rows = [], fail = false } = {}) {
       assert.match(url, /\/1Ru1gXNP-1eN31FWTtwJI6E57ccHhh1XkdDe9Llq9bqU\//);
       if (fail) throw new Error('Google unavailable');
       if (method === 'GET') return { values: rows };
+      if (url.includes(':append') && failAppend) throw new Error('Append failed');
       writes.push(JSON.parse(body));
+      if (url.includes(':append')) rows.push(...JSON.parse(body).values);
       return {};
     },
   };
@@ -75,4 +77,48 @@ test('disabled environment explicitly reports that no export occurred', async ()
 test('Google failure propagates so the UI cannot report success', async () => {
   const { write } = writer({ fail: true });
   await assert.rejects(write([{ itemId: '9254', planDate: '2026-10-15', factValue: 700 }]), /Google unavailable/);
+});
+
+test('carryover appends only today remaining plan and fact, preserving yesterday', async () => {
+  const rows = [header, ['9254', 'ДХ индейка', '2026-11-18', 600, 400]];
+  const {write, writes} = writer({rows});
+  const result = await write([{itemId:'9254', name:'ДХ индейка',
+    planDate:'2026-11-19', planValue:200, factValue:200}]);
+  assert.equal(result.appended, 1);
+  assert.deepEqual(writes, [{values:[['9254', 'ДХ индейка', '2026-11-19', 200, 200]]}]);
+  assert.deepEqual(rows[1], ['9254', 'ДХ индейка', '2026-11-18', 600, 400]);
+  await write([{itemId:'9254', name:'ДХ индейка',
+    planDate:'2026-11-19', planValue:200, factValue:190}]);
+  assert.equal(rows.length, 3, 'repeat save must not append again');
+  assert.deepEqual(writes[1].data, [{range:'Лист1!E3', values:[[190]]}]);
+});
+
+test('new manual item and planned plus carryover rows export ID/name/date/combined plan/fact', async () => {
+  const {write, writes} = writer({rows:[header]});
+  await write([
+    {itemId:'1', name:'ДХ индейка', planDate:'2026-11-19', planValue:200, factValue:180},
+    {itemId:'1', name:'ДХ индейка', planDate:'2026-11-19', planValue:600, factValue:590},
+    {itemId:'2', name:'ДХ новая', planDate:'2026-11-19', planValue:50, factValue:55},
+    {itemId:'3', name:'ДХ не выполнена', planDate:'2026-11-19', planValue:50, factValue:0},
+  ]);
+  assert.deepEqual(writes[0].values, [
+    ['1','ДХ индейка','2026-11-19',800,770],
+    ['2','ДХ новая','2026-11-19',50,55],
+  ]);
+});
+
+test('parallel saves do not append duplicate rows', async () => {
+  const rows = [header];
+  const {write, writes} = writer({rows});
+  const update = [{itemId:'1',name:'ДХ',planDate:'2026-11-19',planValue:200,factValue:200}];
+  await Promise.all([write(update),write(update)]);
+  assert.equal(rows.length, 2);
+  assert.equal(writes.filter(body=>body.values).length, 1);
+});
+
+test('append failure is visible and does not poison the save queue', async () => {
+  const {write} = writer({rows:[header],failAppend:true});
+  const update = [{itemId:'1',name:'ДХ',planDate:'2026-11-19',planValue:200,factValue:200}];
+  await assert.rejects(write(update), /Append failed/);
+  await assert.rejects(write(update), /Append failed/);
 });
