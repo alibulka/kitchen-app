@@ -27,6 +27,17 @@ app.get('/assets/xlsx-0.18.5.min.js', createCompressedIndexHandler(excelBundlePa
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/api/ping', (_req, res) => res.json({ pong: Date.now() }));
+// The uploaded workbook preview is isolated from shift data and is never
+// available in a published deployment (generated-artifacts is not deployed).
+app.get('/api/dev/process-preview', (_req, res) => {
+  if (process.env.REPLIT_DEPLOYMENT === '1' || process.env.NODE_ENV === 'production') {
+    return res.status(404).json({error:'Not found'});
+  }
+  const previewFile = path.join(__dirname, '../generated-artifacts/process-preview.json');
+  if (!fs.existsSync(previewFile)) return res.status(404).json({error:'Тестовый файл не подготовлен'});
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(previewFile);
+});
 app.use('/api/shifts',    require('./routes/shifts'));
 app.use('/api/employees', require('./routes/employees'));
 app.use('/api/techcards', require('./routes/techcards'));

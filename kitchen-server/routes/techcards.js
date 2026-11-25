@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { pool } = require('../db');
+const {collectProcessDescriptions} = require('../lib/techcard-process');
 
 // ─── Чтение техкарты ──────────────────────────────────────────────────────────
 
@@ -69,6 +70,7 @@ async function buildTechcard(id) {
   const parsedJson = (() => { try { return JSON.parse(row.items_json || '{}'); } catch { return {}; } })();
   const perTcIngAmounts = parsedJson.ingAmounts || null;
   const perTcSubIngAmounts = parsedJson.subIngAmounts || null;
+  const processDescriptions = parsedJson.processDescriptions || {};
 
   // Граммовки подзаготовок: сначала per-techcard из items_json, иначе глобальная таблица
   let subIngredRows = [];
@@ -134,6 +136,7 @@ async function buildTechcard(id) {
       return {
         id:          child.id,
         name:        child.name,
+        processDescription: processDescriptions[String(child.id)] || '',
         yieldAmount: child.yieldAmount,
         usageAmount: usageEntry?.planAmount,
         ingredients: ownIngreds.filter(ing => !grandchildIds.has(ing.id)),
@@ -151,6 +154,7 @@ async function buildTechcard(id) {
     return {
       id:          r.item_id,
       name:        r.item_name,
+      processDescription: processDescriptions[String(r.item_id)] || '',
       ingredients: mainIngreds.filter(ing => !directSubPrepIds.has(ing.id)),
       ...(subPreps.length > 0 ? { subPreps } : {}),
     };
@@ -327,7 +331,8 @@ router.post('/', async (req, res) => {
       }
       const { rows: [tc] } = await client.query(
         'INSERT INTO techcards(name, filename, company, items_json) VALUES($1,$2,$3,$4) RETURNING id',
-        [name, filename || null, co, JSON.stringify({ ingAmounts, subIngAmounts })]
+        [name, filename || null, co, JSON.stringify({ ingAmounts, subIngAmounts,
+          processDescriptions: collectProcessDescriptions(stations) })]
       );
       // Tag each pack line with source = company
       const taggedItems = {};

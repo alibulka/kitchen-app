@@ -465,6 +465,8 @@
     <button id="app-boot-retry" class="btn-secondary" style="margin-top:12px" hidden>Повторить загрузку</button>
   </div>
 </div>
+<script src="/process-tooltip.js"></script>
+<script src="/process-preview.js"></script>
 <script src="/startup.js"></script>
 <script>
 /**
@@ -7766,7 +7768,8 @@ function ItemCard({item, stationKey, shift, onShiftChange, shopEmployees, prevLi
             isDone && e(SvgCheck,{size:28,color:'white'})),
       e('div',{style:{flex:1,minWidth:0}},
         e('div',{className:'item-id'},'ID #'+item.id),
-        e('p',{className:'item-name'},item.name),
+        e('p',{className:'item-name'},item.name, ' ',
+          e(ProcessTooltip,{text:item.processDescription,id:itemKey})),
         item.yieldAmount != null && e('div',{className:'item-yield'},
           'Выход: '+item.yieldAmount.toLocaleString('ru-RU')+' '+(item.yieldUnit||'г')),
         skipReason && e('div',{style:{fontSize:13,color:'var(--danger)',fontWeight:600,marginTop:4}},
@@ -7807,7 +7810,8 @@ function ItemCard({item, stationKey, shift, onShiftChange, shopEmployees, prevLi
         },
           e('div',{className:'subprep-header'},
             e('span',{className:'subprep-id'},'ID #'+sp.id),
-            e('span',{className:'subprep-name'},sp.name),
+            e('span',{className:'subprep-name'},sp.name, ' ',
+              e(ProcessTooltip,{text:sp.processDescription,id:itemKey+'-sub-'+depth+'-'+sp.id})),
             sp.usageAmount>0 && e('span',{className:'subprep-usage'},sp.usageAmount.toLocaleString('ru-RU'),'г')
           ),
           (sp.subPreps||[]).length>0 && renderSubPreps(sp.subPreps||[], depth+1),
@@ -8097,7 +8101,7 @@ function KitchenStationPage({station, shift, onShiftChange, shopEmployees, robok
   // Карточка переноса: подменяем ингредиенты/подзаготовки на вчерашние (если нашли)
   const carryItem=(item)=>{
     const pi=prevItemFor(item);
-    return pi?{...item,ingredients:pi.ingredients,subPreps:pi.subPreps,yieldAmount:pi.yieldAmount,yieldUnit:pi.yieldUnit}:item;
+    return pi?{...item,ingredients:pi.ingredients,subPreps:pi.subPreps,yieldAmount:pi.yieldAmount,yieldUnit:pi.yieldUnit,processDescription:pi.processDescription}:item;
   };
   // Items с хотя бы одной skipped/partial строкой (done-only не показываем как перенос)
   const hasCarryoverSkip=(d)=>d&&Object.values(d).some(p=>p.status==='skipped'||p.status==='partial');
@@ -9569,6 +9573,13 @@ function TechcardsTab({shift, allTechcards, activeTcEE, activeTcUD, onApplyTechc
                 lastWasSubPrepId=true;
               }
             }
+            continue;
+          }
+
+          // При завершении подзаготовки стек уже вернулся к её родителю.
+          if (/^Описание технологического процесса\s*:/i.test(s0)) {
+            const top = stackTop();
+            if (top) top.item.processDescription = s0.replace(/^Описание технологического процесса\s*:\s*/i, '').trim();
             continue;
           }
 
@@ -15433,6 +15444,7 @@ async function loadTrackerInitialData(date) {
 }
 
 function App() {
+  if (new URLSearchParams(location.search).get('process-preview') === '1') return e(ProcessPreview);
   return e(AppInner, {});
 }
 
