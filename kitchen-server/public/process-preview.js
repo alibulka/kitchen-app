@@ -24,7 +24,7 @@ function ProcessPreview() {
   return e('main', {style:{maxWidth:1000, margin:'24px auto', padding:'0 16px'}},
     e('h1', {style:{fontSize:24}}, 'Техпроцесс — тестовый просмотр'),
     e('p', {style:{padding:12, background:'#fffbeb', color:'#78350f', borderRadius:8}},
-      'Данные из приложенной техкарты. Подсказка открывается по кнопке «Техпроцесс». Действия здесь не сохраняются; рабочие смены и Google-таблицы не меняются.'),
+      'Данные из приложенной техкарты. Подсказка открывается по кнопке «Описание». Действия здесь не сохраняются; рабочие смены и Google-таблицы не меняются.'),
     error && e('p', {role:'alert'}, error),
     !data && !error && e('p', null, 'Загрузка техкарты…'),
     data && e('div', {style:{marginBottom:18}},

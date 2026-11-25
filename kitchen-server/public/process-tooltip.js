@@ -155,10 +155,10 @@
         gap: 5,
         minHeight: 32,
         padding: '5px 8px',
-        border: '1px solid var(--border, #d8ddd8)',
+        border: '1px solid #93c5fd',
         borderRadius: 7,
-        background: 'var(--surface, #f6f7f3)',
-        color: 'var(--muted, #66716a)',
+        background: '#dbeafe',
+        color: '#1e40af',
         fontFamily: 'inherit',
         fontSize: 12,
         fontWeight: 600,
@@ -169,8 +169,13 @@
         WebkitTapHighlightColor: 'transparent'
       }
     },
-      e('span', { 'aria-hidden': 'true', style: { fontSize: 15, lineHeight: 1 } }, 'i'),
-      e('span', null, 'Техпроцесс')
+      e('span', { 'aria-hidden': 'true', style: {
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        width: 18, height: 18, borderRadius: '50%', flexShrink: 0,
+        background: '#1e40af', color: '#ffffff',
+        fontSize: 13, fontWeight: 700, lineHeight: 1
+      } }, 'i'),
+      e('span', null, 'Описание')
     );
 
     var tooltip = open && e('div', {
@@ -192,11 +197,11 @@
         zIndex: 10000,
         boxSizing: 'border-box',
         padding: '12px 14px',
-        border: '1px solid var(--border, #d8ddd8)',
+        border: '1px solid #93c5fd',
         borderRadius: 9,
-        background: 'var(--card, #fffefa)',
-        color: 'var(--foreground, #28312c)',
-        boxShadow: '0 8px 26px rgba(34, 45, 37, 0.18)',
+        background: '#dbeafe',
+        color: '#172554',
+        boxShadow: '0 8px 26px rgba(30, 64, 175, 0.22)',
         fontFamily: 'inherit',
         fontSize: 14,
         fontWeight: 500,
