@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { pool } = require('../db');
+const { shiftClosureStatus, closureMessage } = require('../lib/shift-closure');
 const {collectProcessDescriptions} = require('../lib/techcard-process');
 
 // ─── Чтение техкарты ──────────────────────────────────────────────────────────
@@ -312,6 +313,8 @@ router.post('/', async (req, res) => {
 
   try {
     const { id } = await pool.withTransaction(async (client) => {
+      const status = await shiftClosureStatus(client);
+      if (status.pendingShops.length) throw Object.assign(new Error(closureMessage(status)), {status:409});
       // Сохраняем граммовки ингредиентов per-techcard в items_json
       const ingAmounts = {};
       const subIngAmounts = {}; // key: "grandparent:parent:sub"
@@ -344,6 +347,7 @@ router.post('/', async (req, res) => {
     });
     res.json({ id, ok: true });
   } catch (err) {
+    if (err.status === 409) return res.status(409).json({error:err.message});
     console.error('POST /api/techcards error:', err);
     res.status(500).json({ error: err.message });
   }
@@ -363,12 +367,19 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     await pool.withTransaction(async (client) => {
+      const status = await shiftClosureStatus(client);
+      if (status.pendingShops.length) {
+        const {rows} = await client.query(
+          'SELECT date FROM shifts WHERE date=$1 AND (techcard_id=$2 OR ud_techcard_id=$2)',
+          [status.workDate, req.params.id]);
+        if (rows.length) throw Object.assign(new Error(closureMessage(status)), {status:409});
+      }
       await client.query('UPDATE shifts SET techcard_id = NULL WHERE techcard_id = $1', [req.params.id]);
       await client.query('DELETE FROM techcards WHERE id = $1', [req.params.id]);
     });
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 

@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { pool } = require('../db');
+const { shiftClosureStatus, closureMessage } = require('../lib/shift-closure');
 const { sheetRowKey } = require('../lib/sheets-utils');
 const { validateSourceRows, saveSourceRows } = require('../lib/dh-distribution-sources');
 const { createCarryPlanResolver } = require('../lib/carry-plan');
@@ -211,6 +212,7 @@ async function buildShift(date, {dhStorage = false} = {}) {
     prevTechcardId, prevUdTechcardId,
     doneBy, facts, itemPackLines, stationStartTimes, assignments: {},
     manualDhItems: extra.manualDhItems || [],
+    closedShops: extra.closedShops || {},
   };
 }
 
@@ -255,8 +257,21 @@ async function saveShift(date, shift) {
   const udTechcardId = shift.udTechcardId || null;
 
   await pool.withTransaction(async (client) => {
-    const {rows:[existing]} = await client.query('SELECT extra_json FROM shifts WHERE date=$1'+
+    const {rows:[existing]} = await client.query('SELECT extra_json, techcard_id, ud_techcard_id FROM shifts WHERE date=$1'+
       (typeof client.release === 'function' ? ' FOR UPDATE' : ''), [date]);
+    const oldEE = existing?.techcard_id || null;
+    const oldUD = existing?.ud_techcard_id || null;
+    if (techcardId !== oldEE || udTechcardId !== oldUD) {
+      const status = await shiftClosureStatus(client);
+      const replacingPlan = (oldEE && techcardId !== oldEE) || (oldUD && udTechcardId !== oldUD);
+      if (status.pendingShops.length && (date > status.workDate ||
+          (date === status.workDate && replacingPlan))) {
+        throw Object.assign(new Error(closureMessage(status)), {status:409});
+      }
+      if (date === status.workDate && !status.pendingShops.length && (oldEE || oldUD)) {
+        throw Object.assign(new Error('Смена уже закрыта. Примените техкарту в следующую смену.'), {status:409});
+      }
+    }
     const extraJson = JSON.stringify({
       ...JSON.parse(existing?.extra_json || '{}'),
       manualDhItems: shift.manualDhItems || [],
@@ -492,12 +507,61 @@ router.get('/summary', async (req, res) => {
   }
 });
 
+router.get('/closure-status', async (_req, res) => {
+  try {
+    res.json(await shiftClosureStatus(pool));
+  } catch (error) {
+    res.status(500).json({error:'Не удалось проверить закрытие смены'});
+  }
+});
+
 router.get('/:date', async (req, res) => {
   try {
     const shift = await buildShift(req.params.date, {dhStorage:req.query?.view === 'dh-storage'});
     res.json({ shift });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/:date/close-shop', async (req, res) => {
+  const { date } = req.params;
+  const { shop, taskKeys } = req.body || {};
+  if (typeof shop !== 'string' || !shop.trim() || !Array.isArray(taskKeys) ||
+      !taskKeys.length || taskKeys.some(key => typeof key !== 'string' || !key)) {
+    return res.status(400).json({error: 'Не удалось определить задания цеха'});
+  }
+
+  try {
+    const closedAt = new Date().toISOString();
+    const postgres = Boolean(process.env.DATABASE_URL);
+    const closedShopsUpdate = postgres
+      ? `jsonb_set(COALESCE(NULLIF(extra_json, '')::jsonb, '{}'::jsonb), '{closedShops}',
+           COALESCE(NULLIF(extra_json, '')::jsonb->'closedShops', '{}'::jsonb) || $1::jsonb)::text`
+      : `json_set(COALESCE(extra_json, '{}'), '$.closedShops',
+           json_patch(COALESCE(json_extract(extra_json, '$.closedShops'), '{}'), $1))`;
+    const taskRows = postgres ? 'jsonb_array_elements_text($3::jsonb)' : 'json_each($3)';
+    const {rowCount} = await pool.withTransaction(client=>client.query(
+      `UPDATE shifts
+       SET extra_json = ${closedShopsUpdate}
+       WHERE date = $2 AND NOT EXISTS (
+         SELECT 1 FROM ${taskRows} AS task
+         WHERE NOT EXISTS (
+           SELECT 1 FROM shift_item_status AS status
+           WHERE status.shift_date = $2 AND status.station_key || '-' || status.item_id = task.value
+             AND (status.done = 1 OR trim(COALESCE(status.skip_reason, '')) <> '')
+         )
+       )`,
+      [JSON.stringify({[shop]: closedAt}), date, JSON.stringify(taskKeys)]
+    ));
+    if (!rowCount) return res.status(409).json({error: 'Не все отметки сохранены. Проверьте заготовки и повторите сохранение.'});
+    const message = JSON.stringify({type:'shop_shift_closed', date, shop, closedAt});
+    req.app.get('wss')?.clients.forEach(client => {
+      if (client.readyState === 1) client.send(message);
+    });
+    res.json({closedAt});
+  } catch (err) {
+    res.status(500).json({error: 'Не удалось сохранить смену цеха'});
   }
 });
 

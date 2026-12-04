@@ -54,6 +54,7 @@ test('descriptions persist in per-techcard JSON, without new global item columns
   const client={query:async(sql,params)=>{calls.push({sql,params}); return {rows:[{id:777}]};}};
   const context={
     router:{post:(_url,fn)=>handler=fn}, collectProcessDescriptions,
+    shiftClosureStatus:async()=>({pendingShops:[]}),
     pool:{withTransaction:fn=>fn(client)}, saveTechcardData:async()=>{},
     console,
   };

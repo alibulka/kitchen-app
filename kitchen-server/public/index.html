@@ -307,6 +307,40 @@
     padding: 12px 20px; font-size: 15px; font-weight: 700; min-height: 48px;
   }
   .btn-secondary:hover { background: var(--bg-subtle); }
+  .shop-close-panel {
+    display: grid; gap: 6px; margin: 12px 16px; padding: 12px 16px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  }
+  .shop-close-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+  .shop-close-title { font-size: 15px; font-weight: 750; }
+  .shop-close-note { font-size: 13px; color: var(--muted); }
+  .shop-close-note summary { cursor: pointer; }
+  .shop-close-note ul { margin: 6px 0 0; padding-left: 20px; }
+  .shift-closure-notice {
+    margin: 10px 0; padding: 10px 14px; border-radius: 8px;
+    background: var(--warn-bg); color: var(--text); font-size: 13px;
+  }
+  .shop-shift-summary {
+    margin-bottom: 20px; padding: 14px; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 12px;
+  }
+  .shop-shift-summary-header, .shop-shift-summary-row {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 5px 12px;
+  }
+  .shop-shift-summary-header h2 { margin: 0; font-size: 17px; }
+  .shop-shift-summary-header div, .shop-shift-summary-empty { color: var(--muted); font-size: 13px; }
+  .shop-shift-summary-list {
+    display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 300px),1fr));
+    gap: 6px 12px; list-style: none; padding: 0; margin: 10px 0 0;
+  }
+  .shop-shift-summary-row {
+    padding: 6px 9px; background: var(--bg); border-radius: 7px; font-size: 13px;
+  }
+  .shop-shift-summary-closed { color: var(--ok); font-weight: 600; }
+  .shop-shift-summary-pending { color: var(--danger); font-weight: 600; }
+  .shop-close-button { border-radius: 10px; padding: 9px 14px; font-size: 13px; }
+  .shop-close-button:disabled { background: var(--bg-subtle); color: var(--muted); cursor: default; }
+  .shop-close-button[data-closed="true"] { background: var(--ok-bg); color: var(--ok); }
   .btn-danger { background: var(--danger-bg); color: var(--danger); border: none; border-radius: 8px; padding: 8px 14px; font-size: 14px; font-weight: 700; }
 
   /* ---- manager page ---- */
@@ -7141,12 +7175,13 @@ const MY_CLIENT_ID = Math.random().toString(36).slice(2);
 
 async function saveShift(dateKey, data) {
   try {
-    await fetch(`/api/shifts/${dateKey}`, {
+    const response = await fetch(`/api/shifts/${dateKey}`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({shift: data, clientId: MY_CLIENT_ID})
     });
-  } catch(e) {}
+    return response.ok;
+  } catch(e) { return false; }
 }
 async function loadShiftIndex() {
   try {
@@ -7189,11 +7224,12 @@ async function saveTechCardToServer(name, filename, items, stations, company) {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({name, filename, items, stations, company: company||'EE'})
   });
-  if (!r.ok) throw new Error('Ошибка сохранения техкарты');
+  if (!r.ok) throw new Error((await r.json().catch(()=>({}))).error || 'Ошибка сохранения техкарты');
   return await r.json();
 }
 async function deleteTechCardFromServer(id) {
-  await fetch(`/api/techcards/${id}`, {method: 'DELETE'});
+  const response = await fetch(`/api/techcards/${id}`, {method: 'DELETE'});
+  if (!response.ok) throw new Error((await response.json().catch(()=>({}))).error || 'Не удалось удалить техкарту');
 }
 const persistShiftRef = {fn: null};
 
@@ -7591,6 +7627,20 @@ function SkipPicker({isMeat, item, onSave, onCancel}) {
   );
 }
 
+function getItemCardPackLines(item, shift, overridePackLines) {
+  // pack lines: tech card → EXCEL base (only without active techcard) → packPlan fallback
+  const tcLines=overridePackLines||(shift.itemPackLines||{})[item.id];
+  const overriddenLines=tcLines
+    || (shift.techcardId||shift.udTechcardId ? null : EXCEL_PACK_LINES[item.id])
+    || null;
+  return overriddenLines || (item.packPlan ? (()=>{
+    const {volume,packName}=parsePackString(item.packPlan.pack);
+    return [{volume, packName, qty:item.packPlan.qty, destination:'', fromWarehouse:undefined}];
+  })() : []);
+
+  // isDone: для переноса — только не-done-yesterday строки; иначе все
+}
+
 function ItemCard({item, stationKey, shift, onShiftChange, shopEmployees, prevLineData, overridePackLines, keyPrefix, autoFillWeight, hideSkip, isMeat}) {
   shopEmployees=getItemEmployees(item,stationKey,shopEmployees);
   const itemKey=`${keyPrefix||''}${stationKey}-${item.id}`;
@@ -7636,17 +7686,8 @@ function ItemCard({item, stationKey, shift, onShiftChange, shopEmployees, prevLi
     });
   };
 
-  // pack lines: tech card → EXCEL base (only without active techcard) → packPlan fallback
-  const tcLines=overridePackLines||(shift.itemPackLines||{})[item.id];
-  const overriddenLines=tcLines
-    || (shift.techcardId||shift.udTechcardId ? null : EXCEL_PACK_LINES[item.id])
-    || null;
-  const packLines = overriddenLines || (item.packPlan ? (()=>{
-    const {volume,packName}=parsePackString(item.packPlan.pack);
-    return [{volume, packName, qty:item.packPlan.qty, destination:'', fromWarehouse:undefined}];
-  })() : []);
+  const packLines=getItemCardPackLines(item,shift,overridePackLines);
 
-  // isDone: для переноса — только не-done-yesterday строки; иначе все
   const nonDoneYesterdayLines = packLines.length > 0
     ? packLines.map((_,i)=>i).filter(i=>prevLineData?.[i]?.status !== 'done')
     : null;
@@ -8374,6 +8415,72 @@ function KitchenStationPage({station, shift, onShiftChange, shopEmployees, robok
 // ============================================================
 // KITCHEN SHOP PAGE (вкладки по станциям)
 // ============================================================
+function getShopShiftTasks(shopGroup, shift) {
+  const tasks=new Map();
+  const sourceKeys=new Set();
+  for (const station of shopGroup.stations || []) {
+    for (const key of station._sourceKeys || [station.key]) sourceKeys.add(key);
+    for (const item of station.items || []) {
+      const key=`${item.__sourceStationKey || station.key}-${item.id}`;
+      const lines=getItemCardPackLines(item,shift);
+      if (lines.length) lines.forEach((_,index)=>tasks.set(`${key}-pl-${index}`,item.name));
+      else tasks.set(key,item.name);
+    }
+  }
+  for (const item of shift.prevSkips || []) {
+    if (!sourceKeys.has(item.stationKey) || !['skipped','partial'].includes(item.status)) continue;
+    const key=`prev-${item.stationKey}-${item.itemId}`;
+    tasks.set(item.lineIdx == null ? key : `${key}-pl-${item.lineIdx}`,item.itemName || `Заготовка #${item.itemId}`);
+  }
+  return tasks;
+}
+
+function ShopShiftClose({shopGroup, shift}) {
+  const [saving,setSaving]=useState(false);
+  const [error,setError]=useState('');
+  const [savedAt,setSavedAt]=useState(null);
+  const tasks=getShopShiftTasks(shopGroup,shift);
+  const pending=[...new Set([...tasks].filter(([key])=>!shift.doneFlags?.[key] && !shift.skipReasons?.[key]).map(([,name])=>name))];
+  const closedAt=savedAt || shift.closedShops?.[shopGroup.shop];
+
+  async function closeShift() {
+    if (pending.length || saving || !tasks.size) return;
+    setSaving(true);
+    setError('');
+    try {
+      const response=await fetch(`/api/shifts/${shift.date}/close-shop`, {
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({shop:shopGroup.shop,taskKeys:[...tasks.keys()]}),
+      });
+      const result=await response.json();
+      if (!response.ok) throw new Error(result.error || 'Не удалось сохранить смену');
+      setSavedAt(result.closedAt);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!tasks.size) return null;
+  return e('section',{className:'shop-close-panel'},
+    e('div',{className:'shop-close-row'},
+      e('div',null,
+        e('div',{className:'shop-close-title'},'Закрытие смены'),
+        pending.length===0 && e('div',{className:'shop-close-note'},closedAt?'Все заготовки отмечены':'Можно закрыть смену'),
+      ),
+      e('button',{type:'button',className:'btn-primary shop-close-button',
+        'data-closed':!!closedAt && !pending.length,onClick:closeShift,
+        disabled:saving || pending.length>0 || !!closedAt},
+        saving?'Сохранение…':closedAt && !pending.length?'✓ Смена закрыта':'Сохранить и закрыть смену'),
+    ),
+    pending.length>0 && e('details',{className:'shop-close-note'},
+      e('summary',null,`Заготовок без отметки — ${pending.length}`),
+      e('ul',null,pending.map(name=>e('li',{key:name},name)))),
+    error && e('div',{role:'alert',style:{color:'var(--danger)'}},error),
+  );
+}
+
 function KitchenShopPage({shopGroup, shift, onShiftChange, allEmployees, onBack, shopGroups, isManager, precutConfig, onPrecutConfigChange, dateKey, activeTcEE, activeTcUD}) {
   const stations=shopGroup.stations||[];
   const [stationIdx,setStationIdx]=useState(0); // -1 = отходы
@@ -8413,6 +8520,7 @@ function KitchenShopPage({shopGroup, shift, onShiftChange, allEmployees, onBack,
         }, g.shop+(pct!==null?' '+pct+'%':''));
       })
     ),
+    shift.date === dateKey && e(ShopShiftClose,{key:dateKey+'-'+shopGroup.shop,shopGroup,shift}),
     // Station tabs
     e('div',{className:'station-tabs'},
       stations.map((st,i)=>{
@@ -8448,8 +8556,35 @@ function KitchenShopPage({shopGroup, shift, onShiftChange, allEmployees, onBack,
 // ============================================================
 // WORKSHOP SELECTOR
 // ============================================================
-function WorkshopSelector({shopGroups, shift, onSelect}) {
+function ShopShiftSummary({shopGroups, shift, dateKey}) {
+  if (shift.date !== dateKey) return null;
+  const shops = shopGroups.map(group=>({
+    name:group.shop,
+    closedAt:shift.closedShops?.[group.shop],
+    hasTasks:getShopShiftTasks(group,shift).size > 0,
+  }));
+  const closed = shops.filter(shop=>shop.closedAt).length;
+  const pending = shops.filter(shop=>!shop.closedAt && shop.hasTasks).length;
+  return e('section',{className:'shop-shift-summary','aria-label':'Закрытие смены по цехам'},
+    e('header',{className:'shop-shift-summary-header'},
+      e('h2',null,'Закрытие смены по цехам'),
+      e('div',{'aria-live':'polite'},`Сохранили: ${closed} · Не сохранили: ${pending}`),
+    ),
+    shops.length ? e('ul',{className:'shop-shift-summary-list'},shops.map(shop=>
+      e('li',{key:shop.name,className:'shop-shift-summary-row'},
+        e('span',null,shop.name),
+        shop.closedAt
+          ? e('time',{dateTime:shop.closedAt,className:'shop-shift-summary-closed'},
+            `Сохранено в ${toMsk(shop.closedAt)}`)
+          : e('span',{className:shop.hasTasks?'shop-shift-summary-pending':'shop-shift-summary-empty'},
+            shop.hasTasks?'Не сохранено':'Нет заданий'),
+      ))) : e('p',{className:'shop-shift-summary-empty'},'Нет цехов для этой смены.'),
+  );
+}
+
+function WorkshopSelector({shopGroups, shift, onSelect, summaryDate}) {
   return e('div',{style:{padding:'24px 20px'}},
+    summaryDate && e(ShopShiftSummary,{shopGroups,shift,dateKey:summaryDate}),
     e('h1',{className:'page-title',style:{marginBottom:6}},'Выберите цех'),
     e('p',{className:'page-sub'},'Откройте нужный цех, чтобы увидеть задания смены'),
     e('div',{className:'shop-grid'},
@@ -9447,7 +9582,7 @@ function ShiftsTab({archiveIndex, globalStationConfig, onStationConfigChange, sh
 // ============================================================
 // MANAGER — UPLOAD TAB (Excel tech card)
 // ============================================================
-function TechcardsTab({shift, allTechcards, activeTcEE, activeTcUD, onApplyTechcard, onDeactivate, onRefreshTechcards}) {
+function TechcardsTab({shift, allTechcards, activeTcEE, activeTcUD, onApplyTechcard, onDeactivate, onRefreshTechcards, uploadBlock}) {
   const [dragOver,setDragOver]=useState(false);
   const [dragOverUD,setDragOverUD]=useState(false);
   const [parsed,setParsed]=useState(null);
@@ -9703,6 +9838,7 @@ function TechcardsTab({shift, allTechcards, activeTcEE, activeTcUD, onApplyTechc
   };
 
   const handleSave=async(company)=>{
+    if(uploadBlock) return;
     const p=company==='УД'?parsedUD:parsed;
     const n=company==='УД'?tcNameUD:tcName;
     if(!p||!n.trim()){(company==='УД'?setMessageUD:setMessage)('⚠ Введите название');return;}
@@ -9723,11 +9859,16 @@ function TechcardsTab({shift, allTechcards, activeTcEE, activeTcUD, onApplyTechc
     const isUD=activeTcUD&&activeTcUD.id===id;
     if(!confirm(`Удалить техкарту "${name}"?`)) return;
     setDeletingId(id);
-    await deleteTechCardFromServer(id);
-    if(isEE) onDeactivate('EE');
-    if(isUD) onDeactivate('УД');
-    await onRefreshTechcards();
-    setDeletingId(null);
+    try {
+      await deleteTechCardFromServer(id);
+      if(isEE) onDeactivate('EE');
+      if(isUD) onDeactivate('УД');
+      await onRefreshTechcards();
+    } catch (error) {
+      (isUD ? setMessageUD : setMessage)(error.message);
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const fmtDate=dt=>dt?toMskFull(dt):'-';
@@ -9791,7 +9932,7 @@ function TechcardsTab({shift, allTechcards, activeTcEE, activeTcUD, onApplyTechc
         ))
       ),
 
-      e('div',{
+      !uploadBlock && e('div',{
         className:'upload-drop'+(dov?' drag-over':''),
         onDragOver:ev=>{ev.preventDefault();setDov(true);},
         onDragLeave:()=>setDov(false),
@@ -9808,7 +9949,7 @@ function TechcardsTab({shift, allTechcards, activeTcEE, activeTcUD, onApplyTechc
       msg && e('div',{style:{marginTop:10,padding:'8px 12px',background:'var(--bg-subtle)',
           borderRadius:8,fontSize:13,color:'var(--text)'}},msg),
 
-      p && e('div',{style:{marginTop:12}},
+      p && !uploadBlock && e('div',{style:{marginTop:12}},
         e('div',{style:{display:'flex',gap:8,alignItems:'center',marginBottom:8}},
           e('input',{type:'text',className:'filter-input',
             style:{flex:1,fontSize:14,padding:'8px 12px'},
@@ -9824,6 +9965,7 @@ function TechcardsTab({shift, allTechcards, activeTcEE, activeTcUD, onApplyTechc
   return e('div',null,
     e('h2',{className:'page-title',style:{marginBottom:4}},'Техкарты'),
     e('p',{className:'page-sub',style:{marginBottom:20}},'Загружайте техкарты ЕЕ и УД. Одинаковые позиции суммируются'),
+    uploadBlock && e('p',{className:'shift-closure-notice',role:'status'},uploadBlock),
     e('div',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(320px,1fr))',gap:20}},
       renderUploadBlock('EE'),
       renderUploadBlock('УД')
@@ -11830,7 +11972,7 @@ function IssuanceTab({dateKey, activeTcEE, activeTcUD, shift}) {
 // ============================================================
 // MANAGER PAGE
 // ============================================================
-function ManagerPage({dateKey, shift, onShiftChange, allEmployees, onEmployeesChange, archiveIndex, onOpenArchiveDate, allTechcards, activeTcEE, activeTcUD, onApplyTechcard, onDeactivate, onRefreshTechcards, shopGroups, workshopGroups, globalStationConfig, onStationConfigChange, precutConfig, onPrecutConfigChange}) {
+function ManagerPage({dateKey, shift, onShiftChange, allEmployees, onEmployeesChange, archiveIndex, onOpenArchiveDate, allTechcards, activeTcEE, activeTcUD, onApplyTechcard, onDeactivate, onRefreshTechcards, shopGroups, workshopGroups, globalStationConfig, onStationConfigChange, precutConfig, onPrecutConfigChange, uploadBlock}) {
   const activeTechcard = activeTcEE || activeTcUD; // для обратной совместимости
   const [tab,setTab]=useState('dashboard');
   const [selectedShop,setSelectedShop]=useState(null);
@@ -11879,7 +12021,7 @@ function ManagerPage({dateKey, shift, onShiftChange, allEmployees, onEmployeesCh
     ),
     tab==='employees' && e(EmployeesTab,{employees:allEmployees,onSave:onEmployeesChange}),
     tab==='shifts' && e(ShiftsTab,{archiveIndex,globalStationConfig,onStationConfigChange,shopGroups}),
-    tab==='upload' && e(TechcardsTab,{shift,allTechcards,activeTcEE,activeTcUD,onApplyTechcard,onDeactivate,onRefreshTechcards}),
+    tab==='upload' && e(TechcardsTab,{shift,allTechcards,activeTcEE,activeTcUD,onApplyTechcard,onDeactivate,onRefreshTechcards,uploadBlock}),
     tab==='technologist' && e(TechnologistPage,{initialActId:actIdParam}),
     tab==='techTasks' && e(ManagerTechnologistTasks),
     tab==='product' && e(ProductJournalPage,null),
@@ -11895,7 +12037,7 @@ function ManagerPage({dateKey, shift, onShiftChange, allEmployees, onEmployeesCh
 // ============================================================
 function KitchenManagerPage({dateKey, shift, onShiftChange, allTechcards, activeTcEE, activeTcUD,
     onApplyTechcard, onDeactivate, onRefreshTechcards, archiveIndex,
-    workshopGroups, precutConfig, onPrecutConfigChange}) {
+    workshopGroups, precutConfig, onPrecutConfigChange, uploadBlock}) {
   const [tab, setTab] = useState('kitchen');
   const [selectedShop, setSelectedShop] = useState(null);
   const switchTab = (t) => { if (t !== 'kitchen') setSelectedShop(null); setTab(t); };
@@ -11921,10 +12063,10 @@ function KitchenManagerPage({dateKey, shift, onShiftChange, allTechcards, active
               else setSelectedShop(null);
             }
           })
-        : e(WorkshopSelector, {shopGroups: workshopGroups, shift, onSelect: setSelectedShop})
+        : e(WorkshopSelector, {shopGroups: workshopGroups, shift, onSelect: setSelectedShop, summaryDate:dateKey})
     ),
     tab==='upload' && e(TechcardsTab, {shift, allTechcards, activeTcEE, activeTcUD,
-      onApplyTechcard, onDeactivate, onRefreshTechcards}),
+      onApplyTechcard, onDeactivate, onRefreshTechcards, uploadBlock}),
     tab==='dh-storage' && e(DXStorageTab, {dateKey, shift, activeTcEE, activeTcUD, archiveIndex}),
   );
 }
@@ -15448,6 +15590,12 @@ function App() {
   return e(AppInner, {});
 }
 
+async function loadShiftClosure() {
+  const response = await fetch('/api/shifts/closure-status', {cache:'no-store'});
+  if (!response.ok) throw new Error('Не удалось проверить закрытие смены');
+  return response.json();
+}
+
 function AppInner({}) {
   const shopParam=useMemo(()=>new URLSearchParams(location.search).get('shop'),[]);
   const roleParam=useMemo(()=>new URLSearchParams(location.search).get('role')||'manager',[]);
@@ -15458,9 +15606,13 @@ function AppInner({}) {
   const isKitchenManager=roleParam==='kitchen_manager';
 
   const [loading,setLoading]=useState(true);
-  const [today]=useState(todayKey);
+  const [calendarDate,setCalendarDate]=useState(todayKey);
+  const [closure,setClosure]=useState(null);
+  const today=closure?.workDate || calendarDate;
   const [initialError,setInitialError]=useState('');
   const [viewDate,setViewDate]=useState(todayKey);
+  const viewDateRef=useRef(viewDate);
+  viewDateRef.current=viewDate;
   const [mode,setMode]=useState(shopParam?'kitchen':(isManager||isKitchenManager)?'manager':'home'); // home | kitchen | manager
   const [selectedShop,setSelectedShop]=useState(null);
   const [allEmployees,setAllEmployees]=useState([]);
@@ -15478,7 +15630,14 @@ function AppInner({}) {
   useEffect(()=>{
     (async()=>{
       let data;
-      try { data=await loadTrackerInitialData(today); }
+      try {
+        const status = await loadShiftClosure().catch(()=>null);
+        const date = status?.workDate || todayKey();
+        data=await loadTrackerInitialData(date);
+        setClosure(status);
+        setCalendarDate(status?.today || date);
+        setViewDate(date);
+      }
       catch(err) { setInitialError(err.message||'Не удалось загрузить трекер'); return; }
       setAllEmployees(data.employees);
       setArchiveIndex(data.archiveIndex);
@@ -15492,15 +15651,70 @@ function AppInner({}) {
     })();
   },[]);
 
+  async function showShiftDate(date, expectedDate) {
+    const data = await loadShift(date) || emptyShiftData(date);
+    const [tcEE, tcUD] = await Promise.all([
+      data.techcardId ? loadTechCard(data.techcardId) : null,
+      data.udTechcardId ? loadTechCard(data.udTechcardId) : null,
+    ]);
+    if (expectedDate && viewDateRef.current !== expectedDate) return;
+    setSelectedShop(null);
+    setShift(data);
+    setActiveTcEE(tcEE);
+    setActiveTcUD(tcUD);
+    setViewDate(date);
+  }
+
+  useEffect(()=>{
+    if (loading) return;
+    let cancelled=false;
+    let refreshing=false;
+    async function refreshClosure() {
+      if (refreshing) return;
+      refreshing=true;
+      try {
+        const status=await loadShiftClosure();
+        if (cancelled) return;
+        const previousDate=today;
+        if (status.workDate!==previousDate && viewDateRef.current===previousDate) {
+          await showShiftDate(status.workDate, previousDate);
+        }
+        if (!cancelled) {
+          setCalendarDate(status.today);
+          setClosure(status);
+        }
+      } catch {
+        // Keep the last confirmed shift visible while the connection recovers.
+      } finally {
+        refreshing=false;
+      }
+    }
+    const timer=setInterval(refreshClosure,5000);
+    window.addEventListener('focus',refreshClosure);
+    return ()=>{
+      cancelled=true;
+      clearInterval(timer);
+      window.removeEventListener('focus',refreshClosure);
+    };
+  },[loading,today]);
+
+  const uploadBlock = closure?.pendingShops.length
+    ? `Загрузка техкарт откроется после закрытия смены ${formatDateRu(closure.workDate)}. Не сохранили: ${closure.pendingShops.join(', ')}.`
+    : closure ? '' : 'Загрузка техкарт недоступна, пока не удалось проверить закрытие смены.';
+  const unfinishedShiftNotice = today < calendarDate && e('div',{
+    className:'shift-closure-notice',role:'status',
+  },`Смена за ${formatDateRu(today)} ещё открыта. Сегодня ${formatDateRu(calendarDate)}.`);
+
   const persistShift=useCallback(async(updater)=>{
     const prev=shiftRef.current;
     const next=typeof updater==='function'?updater(prev):updater;
     shiftRef.current=next;
     setShift(next);
-    await saveShift(next.date,next);
-    await addToShiftIndex(next.date);
-    const idx=await loadShiftIndex();
-    setArchiveIndex(idx);
+    if (await saveShift(next.date,next)) {
+      setArchiveIndex(dates=>dates.includes(next.date) ? dates : [...dates,next.date].sort().reverse());
+    } else {
+      setToast('Не удалось сохранить отметки смены');
+    }
   },[]);
 
   // WebSocket: sync across devices
@@ -15514,6 +15728,9 @@ function AppInner({}) {
           loadEmployeesGlobal().then(setAllEmployees).catch(()=>{
             setToast('Не удалось обновить сотрудников. Обновите страницу.');
           });
+        }
+        if(msg.type==='shop_shift_closed' && msg.date===shift.date){
+          setShift(local=>({...local,closedShops:{...local.closedShops,[msg.shop]:msg.closedAt}}));
         }
         // Игнорируем собственные апдейты (clientId совпадает с нашим)
         if(msg.type==='shift_updated' && msg.date===shift.date && msg.clientId!==MY_CLIENT_ID){
@@ -15534,7 +15751,7 @@ function AppInner({}) {
             Object.entries(inc.doneTimes||{}).forEach(([k,v])=>{
               if(!doneTimes[k]||v<doneTimes[k]) doneTimes[k]=v;
             });
-            return {...inc,doneFlags,facts,doneBy,doneTimes};
+            return {...inc,doneFlags,facts,doneBy,doneTimes,closedShops:{...local.closedShops,...inc.closedShops}};
           });
           // Обновляем техкарты если изменились
           if(msg.shift.techcardId){ loadTechCard(msg.shift.techcardId).then(tc=>{if(tc)setActiveTcEE(tc);}); }
@@ -15592,8 +15809,11 @@ function AppInner({}) {
 
   const deactivateTechcard=async(company)=>{
     const u=company==='УД'?{...shift,udTechcardId:null}:{...shift,techcardId:null};
+    if (!await saveShift(u.date,u)) {
+      setToast(uploadBlock || 'Не удалось убрать техкарту');
+      return;
+    }
     if(company==='УД') setActiveTcUD(null); else setActiveTcEE(null);
-    await saveShift(u.date,u);
     const fresh=await loadShift(u.date);
     setShift(fresh||u);
   };
@@ -15601,8 +15821,17 @@ function AppInner({}) {
   const applyTechcard=async(tc)=>{
     const isUD=tc.company==='УД';
     const u=isUD?{...shift,udTechcardId:tc.id}:{...shift,techcardId:tc.id};
+    try {
+      const response=await fetch(`/api/shifts/${u.date}`,{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({shift:u,clientId:MY_CLIENT_ID}),
+      });
+      if(!response.ok) throw new Error((await response.json().catch(()=>({}))).error || 'Не удалось применить техкарту');
+    } catch (error) {
+      setToast(error.message);
+      return;
+    }
     if(isUD) setActiveTcUD(tc); else setActiveTcEE(tc);
-    await saveShift(u.date,u);
     // Перезагружаем смену с сервера чтобы получить актуальные itemPackLines из обеих техкарт
     const fresh=await loadShift(u.date);
     setShift(fresh||u);
@@ -15671,8 +15900,10 @@ function AppInner({}) {
         
       )
     ),
+    unfinishedShiftNotice,
+    toast && e('div',{className:'toast'},toast),
     e(KitchenManagerPage,{
-      dateKey:viewDate, shift, onShiftChange:persistShift,
+      key:viewDate, dateKey:viewDate, shift, onShiftChange:persistShift, uploadBlock,
       allTechcards, activeTcEE, activeTcUD,
       onApplyTechcard:applyTechcard, onDeactivate:deactivateTechcard,
       onRefreshTechcards:refreshTechcards,
@@ -15707,13 +15938,13 @@ function AppInner({}) {
           mode!=='manager' && e('button',{
             style:{padding:'8px 16px',borderRadius:10,border:'2px solid rgba(255,255,255,0.3)',
               background:'transparent',color:'white',fontSize:14,fontWeight:700,minHeight:40},
-            onClick:()=>{setViewDate(today);loadShift(today).then(d=>{if(d)setShift(d);});setMode('home');}
+            onClick:()=>{showShiftDate(today);setMode('home');}
           },'🍳 Кухня'),
           e('button',{
             style:{padding:'8px 16px',borderRadius:10,border:'2px solid rgba(255,255,255,0.3)',
               background:mode==='manager'?'var(--accent)':'transparent',
               color:'white',fontSize:14,fontWeight:700,minHeight:40},
-            onClick:()=>{setViewDate(today);loadShift(today).then(d=>{if(d)setShift(d);});setMode('manager');}
+            onClick:()=>{if(viewDate!==today) showShiftDate(today);setMode('manager');}
           },'📊 Управляющий'),
           e('div',{className:'date-pill'},isArchive?'Архив: '+formatDateRu(viewDate):formatDateRu(today)),
         ) :
@@ -15726,6 +15957,8 @@ function AppInner({}) {
 
     // TOAST
     toast && e('div',{className:'toast'},toast),
+
+    unfinishedShiftNotice,
 
     // CONTENT
     mode==='home' && e(WorkshopSelector,{
@@ -15754,7 +15987,7 @@ function AppInner({}) {
     }),
 
     mode==='manager' && e(ManagerPage,{
-      dateKey:viewDate,
+      key:viewDate, dateKey:viewDate, uploadBlock,
       shift,
       onShiftChange:persistShift,
       allEmployees,

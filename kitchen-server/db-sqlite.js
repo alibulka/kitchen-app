@@ -306,6 +306,8 @@ function execQuery(sql, params = []) {
 
 // ─── Pool ────────────────────────────────────────────────────────────────────
 
+let transactionQueue = Promise.resolve();
+
 const pool = {
   async query(sql, params) {
     if (/^\s*BEGIN\s*$/i.test(sql))    { sqlite.exec('BEGIN');    return { rows: [] }; }
@@ -319,16 +321,20 @@ const pool = {
   },
 
   // Выполняет fn(client) внутри транзакции. При ошибке — откат.
-  async withTransaction(fn) {
-    sqlite.exec('BEGIN');
-    try {
-      const result = await fn({ query: pool.query.bind(pool), release() {} });
-      sqlite.exec('COMMIT');
-      return result;
-    } catch (err) {
-      sqlite.exec('ROLLBACK');
-      throw err;
-    }
+  withTransaction(fn) {
+    const transaction = transactionQueue.then(async () => {
+      sqlite.exec('BEGIN');
+      try {
+        const result = await fn({ query: pool.query.bind(pool) });
+        sqlite.exec('COMMIT');
+        return result;
+      } catch (err) {
+        sqlite.exec('ROLLBACK');
+        throw err;
+      }
+    });
+    transactionQueue = transaction.catch(() => {});
+    return transaction;
   },
 };
 
